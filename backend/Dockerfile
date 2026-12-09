@@ -12,4 +12,6 @@ COPY alembic.ini ./
 
 RUN pip install --no-cache-dir .
 
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+RUN mkdir -p /app/data
+
+CMD ["sh", "-c", "python -m alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
