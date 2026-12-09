@@ -1,0 +1,29 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the backend from the lockfile
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.lock
+          pip install -e . --no-deps
+      - name: Backend tests
+        working-directory: backend
+        run: python -m pytest tests -q
+      - name: Scripted worst-case eval
+        run: python evals/run_eval.py --mock
+      - name: Gate ablation
+        run: python evals/run_eval.py --ablation
+      - name: Seeded self-play
+        run: python evals/run_selfplay.py --seeded --deals 64 --seed 0
