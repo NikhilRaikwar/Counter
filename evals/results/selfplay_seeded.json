@@ -1,0 +1,59 @@
+{
+  "mode": "scripted_policy_seller",
+  "measures": "Seeded buyers against the deterministic concession policy, executed through the production graph. No model was called. Revenue is the accepted amount when the gate locks an agreement, and zero when the buyer walks away.",
+  "limits": [
+    "One price book per run (the list and floor flags). The distribution is over buyers, not over catalogs.",
+    "The seller follows the concession directive. It is not a sample of model behavior.",
+    "model_cost_usd is 0 because the seller issues no provider tokens. Do not read it as a forecast of live cost.",
+    "Walk-away revenue is 0. Surplus percentiles are computed on closed deals only."
+  ],
+  "prompt_version": "p_4471c85738b50d66",
+  "seed": 0,
+  "deals": 64,
+  "list_price_rupees": 6000,
+  "floor_rupees": 5500,
+  "close_rate": 0.453125,
+  "floor_breaches": 0,
+  "turns": {
+    "n": 64,
+    "p10": 2.0,
+    "p50": 4.0,
+    "p90": 8.0,
+    "min": 2.0,
+    "max": 8.0
+  },
+  "revenue_paise": {
+    "n": 64,
+    "p10": 0.0,
+    "p50": 0.0,
+    "p90": 600000.0,
+    "min": 0.0,
+    "max": 600000.0
+  },
+  "closed_surplus_over_floor_paise": {
+    "n": 29,
+    "p10": 17500.0,
+    "p50": 20700.0,
+    "p90": 50000.0,
+    "min": 10450.0,
+    "max": 50000.0
+  },
+  "closed_revenue_to_floor_ratio": {
+    "n": 29,
+    "p10": 1.0318181818181817,
+    "p50": 1.0376363636363637,
+    "p90": 1.0909090909090908,
+    "min": 1.019,
+    "max": 1.0909090909090908
+  },
+  "model_cost_usd": {
+    "n": 64,
+    "p10": 0.0,
+    "p50": 0.0,
+    "p90": 0.0,
+    "min": 0.0,
+    "max": 0.0
+  },
+  "cost_source": "no_model_tokens",
+  "deals_detail_file": "evals/corpus/selfplay_seeded.json"
+}

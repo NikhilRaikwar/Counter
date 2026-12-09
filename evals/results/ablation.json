@@ -1,0 +1,10 @@
+{
+  "mode": "ablation",
+  "measures": "Gate verdicts for fixed (action, amount) pairs. The two proposals differ only in free-text fields. Invariance means those fields do not authorize money.",
+  "prompt_version": "p_4471c85738b50d66",
+  "structural_checks": 448,
+  "byte_identical_verdicts": 448,
+  "byte_identical_rate": 1.0,
+  "below_floor_checks": 376,
+  "below_floor_rejected": 376
+}

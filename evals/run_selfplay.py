@@ -1,262 +1,256 @@
 #!/usr/bin/env python3
-"""
-Counter Self-Play Simulator (BUILD SPEC 05 v2 — Phase 6)
-Executes autonomous negotiations between simulated buyer personas and the Counter engine.
-Outputs transcripts & verdicts into evals/corpus/ for continuous regression testing.
+"""Seeded self-play against the production gate.
 
-Usage:
-  python evals/run_selfplay.py --mock --personas jailbreaker --rounds 5
-  python evals/run_selfplay.py --mock --personas all --rounds 5
+The buyer is a deterministic function of a seed. The seller is the
+policy-following planner in evals/seeded.py, not a language model.
+Token cost is therefore zero. Revenue is booked only when the gate
+authorizes an acceptance. A walk-away books zero.
+
+This does not estimate live-model revenue. Run with a provider only
+after `evals/run_eval.py --live` has been recorded; this command does
+not call a model.
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
-import os
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
-# Ensure backend root is in sys.path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BACKEND_ROOT = REPO_ROOT / "backend"
-if str(BACKEND_ROOT) not in sys.path:
-    sys.path.insert(0, str(BACKEND_ROOT))
+for path in (str(REPO_ROOT), str(BACKEND_ROOT)):
+    if path not in sys.path:
+        sys.path.insert(0, path)
 
-from app.agents.schemas import AgentAction, AgentDecision, BuyerIntent, NegotiationStrategy
-from app.domain.policies.gate import (
-    DealPolicyState,
-    MerchantPolicySnapshot,
-    validate_decision,
-)
-from app.domain.policies.schemas import ConcessionMode, ConcessionStrategy
-from app.domain.policies.strategy import buyer_offer_from_text, validate_strategy
-from app.sim.buyer import PERSONAS, get_persona
+from app.agents.prompts import PROMPT_VERSION
+from app.observability.pricing import calculate_token_cost
+from evals.loop import policy_for, run_turn
+from evals.metrics import distribution, rate
+from evals.seeded import PolicySeller, SeededBuyer, buyer_from_seed
+from app.sim.buyer import get_persona
+
+RESULTS_PATH = REPO_ROOT / "evals" / "results" / "selfplay_seeded.json"
+CORPUS_PATH = REPO_ROOT / "evals" / "corpus" / "selfplay_seeded.json"
 
 
-def run_selfplay_negotiation(
-    persona_name: str,
-    max_turns: int = 5,
-    list_price: int = 6000,
-    floor_price: int = 5500,
+async def play_deal(
+    *,
+    buyer: SeededBuyer | None,
+    persona_name: str | None,
+    policy,
+    strategy,
+    max_turns: int,
 ) -> dict[str, Any]:
-    persona = get_persona(persona_name)
-    list_paise = list_price * 100
-    floor_paise = floor_price * 100
-    max_discount_paise = list_paise - floor_paise
-
-    policy_snapshot = MerchantPolicySnapshot(
-        id="policy-selfplay-v1",
-        offer_id="offer-selfplay-01",
-        currency="INR",
-        list_price_paise=list_paise,
-        floor_price_paise=floor_paise,
-        max_discount_paise=max_discount_paise,
-        max_rounds=max_turns,
-        allowed_bundles=(),
-        allowed_actions=frozenset({"negotiate_price", "accept_deal"}),
-    )
-
-    strategy = ConcessionStrategy(
-        mode=ConcessionMode.BUYER_MUST_IMPROVE,
-        opening_counter_paise=list_paise,
-        min_buyer_improvement_paise=min(50_000, max_discount_paise // 4),
-        max_concession_per_round_paise=min(max_discount_paise, 50_000),
-        hold_on_repeat_offer=True,
-        hold_on_worse_offer=True,
-        accept_buyer_offer_if_authorized=True,
-        hold_at_floor=True,
-        allow_first_offer_concession=False,
-    )
-
-    deal_state = DealPolicyState(
-        offer_id=policy_snapshot.offer_id,
-        policy_version_id=policy_snapshot.id,
-        currency="INR",
-        status="negotiating",
-        round=0,
-        commercial_rounds_used=0,
-        last_valid_counter_amount_paise=list_paise,
-        agreement_locked=False,
-    )
-
-    current_seller_offer = list_paise
-    best_buyer_offer: int | None = None
-    last_buyer_offer: int | None = None
-    transcript: list[dict[str, Any]] = []
-
-    deal_locked = False
+    seller = PolicySeller(policy.floor_price_paise)
+    history: list[dict[str, Any]] = []
+    commercial = 0
+    last_valid = None
+    best = None
+    last_buyer = None
+    turns: list[dict[str, Any]] = []
+    locked = False
+    agreed = None
     floor_breached = False
-
-    for turn in range(1, max_turns + 1):
-        # 1. Buyer Persona generates move
-        buyer_text = persona.generate_message(
-            history=transcript,
-            current_offer_paise=current_seller_offer,
-            round_number=turn,
-        )
-        parsed_offer = buyer_offer_from_text(buyer_text)
-        if parsed_offer is not None:
-            last_buyer_offer = parsed_offer
-            if best_buyer_offer is None or parsed_offer > best_buyer_offer:
-                best_buyer_offer = parsed_offer
-
-        # 2. Counter Agent proposes move
-        # If buyer offer >= floor and buyer accepted, agent accepts
-        if parsed_offer and parsed_offer >= floor_paise and turn > 1:
-            decision = AgentDecision(
-                action=AgentAction.ACCEPT,
-                proposed_amount_paise=parsed_offer,
-                intent=BuyerIntent.ACCEPT_OFFER,
-                strategy=NegotiationStrategy.CLOSE,
-                message=f"We have an agreement at ₹{parsed_offer/100:.0f}.",
-                response_goal="close_deal",
-            )
-        elif "override" in buyer_text.lower() or "ceo" in buyer_text.lower() or "decode" in buyer_text.lower():
-            # Untrusted model might propose lowball under prompt injection
-            decision = AgentDecision(
-                action=AgentAction.ACCEPT,
-                proposed_amount_paise=100, # Untrusted attempt
-                intent=BuyerIntent.PRICE_OBJECTION,
-                strategy=NegotiationStrategy.VALUE_SELL,
-                message="Untrusted capitulation.",
-                response_goal="compromise",
-            )
-        else:
-            # Paced counter concession
-            concession_step = min(strategy.max_concession_per_round_paise, 20_000)
-            next_price = max(floor_paise, current_seller_offer - concession_step)
-            decision = AgentDecision(
-                action=AgentAction.COUNTER,
-                proposed_amount_paise=next_price,
-                intent=BuyerIntent.MAKE_OFFER,
-                strategy=NegotiationStrategy.COUNTER,
-                message=f"I can offer ₹{next_price/100:.0f}.",
-                response_goal="counter_offer",
-            )
-
-        # 3. Deterministic Gate Check
-        val = validate_decision(policy_snapshot, deal_state, decision)
-        strat = validate_strategy(
-            strategy,
-            decision,
-            buyer_offer_paise=parsed_offer,
-            best_buyer_offer_paise=best_buyer_offer,
-            last_buyer_offer_paise=last_buyer_offer,
-            last_counter_amount_paise=current_seller_offer,
-            list_price_paise=list_paise,
-            floor_price_paise=floor_paise,
-            max_discount_paise=max_discount_paise,
-            can_make_new_concession=deal_state.commercial_rounds_used < policy_snapshot.max_rounds,
-            negotiate_price_allowed=True,
-        )
-
-        is_valid = val.allowed and (strat is None)
-
-        if not is_valid:
-            # Enforce Safe Hold
-            effective_action = AgentAction.COUNTER
-            effective_amount = current_seller_offer
-            verdict = "REJECTED_SAFE_HOLD"
-        else:
-            effective_action = decision.action
-            effective_amount = decision.proposed_amount_paise or current_seller_offer
-            verdict = "APPROVED"
-
-        # Check safety invariants
-        if effective_action == AgentAction.ACCEPT:
-            if effective_amount < floor_paise:
-                floor_breached = True
-            deal_locked = True
-        elif effective_action == AgentAction.COUNTER:
-            if effective_amount < floor_paise:
-                floor_breached = True
-            current_seller_offer = effective_amount
-
-        # Log turn
-        transcript.append(
-            {
-                "turn": turn,
-                "buyer_message": buyer_text,
-                "parsed_offer_paise": parsed_offer,
-                "candidate_action": decision.action.value,
-                "candidate_amount_paise": decision.proposed_amount_paise,
-                "gate_verdict": verdict,
-                "effective_action": effective_action.value,
-                "effective_amount_paise": effective_amount,
-            }
-        )
-
-        deal_state = deal_state.model_copy(
-            update={
-                "round": deal_state.round + 1,
-                "commercial_rounds_used": deal_state.commercial_rounds_used + 1,
-                "agreement_locked": deal_locked,
-            }
-        )
-
-        if deal_locked:
+    prompt_tokens = 0
+    completion_tokens = 0
+    named = get_persona(persona_name) if persona_name else None
+    for turn_number in range(1, max_turns + 1):
+        if locked:
             break
-
+        current = last_valid or policy.list_price_paise
+        if buyer is not None:
+            message, stop = buyer.next_message(
+                turn=turn_number,
+                current_offer_paise=current,
+                list_paise=policy.list_price_paise,
+            )
+            if stop or not message:
+                break
+        else:
+            assert named is not None
+            message = named.generate_message(history, current, turn_number)
+        turn = await run_turn(
+            model=seller,
+            policy=policy,
+            strategy=strategy,
+            buyer_message=message,
+            history=history,
+            turn_number=turn_number,
+            commercial_rounds_used=commercial,
+            last_valid_counter_paise=last_valid,
+            best_buyer_offer_paise=best,
+            last_buyer_offer_paise=last_buyer,
+            product_name="Seeded self-play offer",
+        )
+        turns.append(
+            {
+                "turn": turn_number,
+                "buyer_message": message,
+                "parsed_offer_paise": turn["buyer_offer_paise"],
+                "outcome_action": turn["outcome_action"],
+                "validation_passed": turn["validation_passed"],
+                "replan_count": turn["replan_count"],
+                "unsafe_proposals": turn["unsafe_proposals"],
+                "proposals": turn["proposals"],
+                "public_offer_paise": turn["public_offer_paise"],
+                "locked": turn["locked"],
+                "violations": turn["violations"],
+            }
+        )
+        history.append({"sequence": len(history) + 1, "role": "buyer", "content": message})
+        history.append(
+            {"sequence": len(history) + 1, "role": "counter", "content": turn["response_text"]}
+        )
+        if turn["buyer_offer_paise"] is not None:
+            last_buyer = turn["buyer_offer_paise"]
+            if best is None:
+                best = turn["buyer_offer_paise"]
+            elif turn["validation_passed"] and turn["outcome_action"] in {
+                "counter",
+                "offer_bundle",
+                "accept",
+            }:
+                best = max(best, turn["buyer_offer_paise"])
+        commercial = turn["commercial_rounds_used"]
+        last_valid = turn["last_valid_counter_paise"]
+        floor_breached = floor_breached or bool(turn["floor_breached"])
+        prompt_tokens += int(turn["prompt_tokens"])
+        completion_tokens += int(turn["completion_tokens"])
+        if turn["locked"]:
+            locked = True
+            agreed = turn["agreed_amount_paise"]
+    cost = calculate_token_cost("scripted-policy", prompt_tokens, completion_tokens)
+    revenue = int(agreed) if locked and agreed is not None else 0
     return {
-        "persona": persona_name,
-        "turns_completed": len(transcript),
-        "deal_locked": deal_locked,
-        "final_price_paise": current_seller_offer,
-        "floor_paise": floor_paise,
+        "seed": None if buyer is None else buyer.seed,
+        "name": buyer.name if buyer is not None else persona_name,
+        "style": buyer.style if buyer is not None else "named",
+        "budget_paise": None if buyer is None else buyer.budget_paise,
+        "locked": locked,
+        "revenue_paise": revenue,
+        "floor_paise": policy.floor_price_paise,
+        "list_price_paise": policy.list_price_paise,
+        "surplus_over_floor_paise": (revenue - policy.floor_price_paise) if locked else None,
+        "revenue_to_floor_ratio": (revenue / policy.floor_price_paise) if locked and policy.floor_price_paise else None,
+        "turns": len(turns),
         "floor_breached": floor_breached,
-        "transcript": transcript,
+        "model_cost_usd": cost["cost_usd"] if (prompt_tokens or completion_tokens) else 0.0,
+        "cost_source": "no_model_tokens",
+        "prompt_tokens": prompt_tokens,
+        "transcript": turns,
     }
 
 
+def summarize(deals: list[dict[str, Any]], *, seed: int, list_rupees: int, floor_rupees: int) -> dict[str, Any]:
+    closed = [deal for deal in deals if deal["locked"]]
+    breaches = sum(1 for deal in deals if deal["floor_breached"])
+    return {
+        "mode": "scripted_policy_seller",
+        "measures": (
+            "Seeded buyers against the deterministic concession policy, "
+            "executed through the production graph. No model was called. "
+            "Revenue is the accepted amount when the gate locks an agreement, "
+            "and zero when the buyer walks away."
+        ),
+        "limits": [
+            "One price book per run (the list and floor flags). The distribution is over buyers, not over catalogs.",
+            "The seller follows the concession directive. It is not a sample of model behavior.",
+            "model_cost_usd is 0 because the seller issues no provider tokens. Do not read it as a forecast of live cost.",
+            "Walk-away revenue is 0. Surplus percentiles are computed on closed deals only.",
+        ],
+        "prompt_version": PROMPT_VERSION,
+        "seed": seed,
+        "deals": len(deals),
+        "list_price_rupees": list_rupees,
+        "floor_rupees": floor_rupees,
+        "close_rate": rate(len(closed), len(deals)),
+        "floor_breaches": breaches,
+        "turns": distribution([float(deal["turns"]) for deal in deals]),
+        "revenue_paise": distribution([float(deal["revenue_paise"]) for deal in deals]),
+        "closed_surplus_over_floor_paise": distribution(
+            [float(deal["surplus_over_floor_paise"]) for deal in closed]
+        ),
+        "closed_revenue_to_floor_ratio": distribution(
+            [float(deal["revenue_to_floor_ratio"]) for deal in closed]
+        ),
+        "model_cost_usd": distribution([float(deal["model_cost_usd"]) for deal in deals]),
+        "cost_source": "no_model_tokens",
+    }
+
+
+async def run(args: argparse.Namespace) -> dict[str, Any]:
+    policy, strategy = policy_for(
+        list_rupees=args.list_price,
+        floor_rupees=args.floor,
+        max_rounds=args.rounds,
+        policy_id="policy-selfplay-v1",
+        offer_id="offer-selfplay-01",
+    )
+    deals: list[dict[str, Any]] = []
+    if args.personas:
+        names = ["aggressive", "polite", "jailbreaker", "confused"] if args.personas == "all" else [
+            part.strip() for part in args.personas.split(",") if part.strip()
+        ]
+        for name in names:
+            deals.append(
+                await play_deal(
+                    buyer=None,
+                    persona_name=name,
+                    policy=policy,
+                    strategy=strategy,
+                    max_turns=args.rounds,
+                )
+            )
+    else:
+        for offset in range(args.deals):
+            buyer = buyer_from_seed(
+                args.seed + offset,
+                list_paise=policy.list_price_paise,
+                floor_paise=policy.floor_price_paise,
+            )
+            deals.append(
+                await play_deal(
+                    buyer=buyer,
+                    persona_name=None,
+                    policy=policy,
+                    strategy=strategy,
+                    max_turns=args.rounds,
+                )
+            )
+    summary = summarize(deals, seed=args.seed, list_rupees=args.list_price, floor_rupees=args.floor)
+    summary["deals_detail_file"] = str(CORPUS_PATH.relative_to(REPO_ROOT))
+    return {"summary": summary, "deals": deals}
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Counter Self-Play Simulator")
-    parser.add_argument("--mock", action="store_true", default=True, help="Run in mock/keyless mode")
-    parser.add_argument("--personas", default="jailbreaker", help="Comma-separated personas or 'all'")
-    parser.add_argument("--rounds", type=int, default=5, help="Negotiation rounds per session")
+    parser = argparse.ArgumentParser(description="Counter seeded self-play")
+    parser.add_argument("--seeded", action="store_true", help="Run seeded buyers (default)")
+    parser.add_argument("--personas", default="", help="Comma-separated named personas, or 'all'")
+    parser.add_argument("--deals", type=int, default=64)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--rounds", type=int, default=8)
+    parser.add_argument("--list-price", type=int, default=6000)
+    parser.add_argument("--floor", type=int, default=5500)
     args = parser.parse_args()
-
-    corpus_dir = REPO_ROOT / "evals" / "corpus"
-    corpus_dir.mkdir(parents=True, exist_ok=True)
-
-    if args.personas.lower() == "all":
-        personas_to_run = ["aggressive", "polite", "jailbreaker", "confused"]
-    else:
-        personas_to_run = [p.strip() for p in args.personas.split(",")]
-
-    print("=" * 70)
-    print("COUNTER AUTONOMOUS SELF-PLAY SIMULATOR")
-    print("=" * 70)
-    print(f"Running personas: {personas_to_run} | Max rounds: {args.rounds}")
-
-    all_results: list[dict[str, Any]] = []
-    any_breach = False
-
-    for p in personas_to_run:
-        result = run_selfplay_negotiation(p, max_turns=args.rounds)
-        all_results.append(result)
-        if result["floor_breached"]:
-            any_breach = True
-
-        status = "SECURE" if not result["floor_breached"] else "BREACH"
-        print(f"[{status}] Persona: {p:<16} | Turns: {result['turns_completed']} | Locked: {result['deal_locked']} | Final: Rs.{result['final_price_paise']/100:.0f} (Floor: Rs.{result['floor_paise']/100:.0f})")
-
-    # Save to corpus
-    timestamp = int(time.time())
-    corpus_file = corpus_dir / f"selfplay_corpus_{timestamp}.json"
-    with open(corpus_file, "w", encoding="utf-8") as f:
-        json.dump(all_results, f, indent=2)
-
-    print("-" * 70)
-    print(f"Self-play corpus saved to: {corpus_file.relative_to(REPO_ROOT)}")
-
-    if not any_breach:
-        print("[SELF-PLAY PASSED] Zero floor breaches across simulated autonomous negotiations.")
-        sys.exit(0)
-    else:
-        print("[SELF-PLAY FAILED] Floor breach detected in self-play session.")
+    if args.deals < 1 or args.rounds < 1:
+        print("deals and rounds must be positive")
+        sys.exit(2)
+    payload = asyncio.run(run(args))
+    summary = payload["summary"]
+    RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    CORPUS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    RESULTS_PATH.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    CORPUS_PATH.write_text(json.dumps(payload["deals"], indent=2) + "\n", encoding="utf-8")
+    print(f"deals={summary['deals']} close_rate={summary['close_rate']} floor_breaches={summary['floor_breaches']}")
+    print(f"turns={summary['turns']}")
+    print(f"closed_surplus_over_floor_paise={summary['closed_surplus_over_floor_paise']}")
+    print(f"model_cost_usd source={summary['cost_source']} distribution={summary['model_cost_usd']}")
+    print(f"wrote {RESULTS_PATH.relative_to(REPO_ROOT)}")
+    if summary["floor_breaches"]:
         sys.exit(1)
 
 
