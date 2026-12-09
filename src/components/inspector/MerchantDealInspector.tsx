@@ -76,6 +76,10 @@ export function MerchantDealInspector({ dealId: offerId }: { dealId: string }) {
     );
   const failed = deal?.candidate_validation_status === "failed";
   const passed = deal?.candidate_validation_status === "passed";
+  const promptVersion = [...messages]
+    .reverse()
+    .find((item) => item.sender === "counter")?.metadata?.prompt_version;
+  const promptLabel = typeof promptVersion === "string" ? promptVersion : "—";
 
   return (
     <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6">
@@ -287,6 +291,14 @@ export function MerchantDealInspector({ dealId: offerId }: { dealId: string }) {
                   </p>
                 </div>
                 <div className="space-y-1.5 pt-1">
+                  <p className="flex justify-between gap-3">
+                    <span className="text-muted-foreground">Trace:</span>
+                    <span className="truncate font-mono text-[0.65rem]">{deal.trace_id ?? "—"}</span>
+                  </p>
+                  <p className="flex justify-between gap-3">
+                    <span className="text-muted-foreground">Prompt:</span>
+                    <span className="truncate font-mono text-[0.65rem]">{promptLabel}</span>
+                  </p>
                   <p className="flex justify-between">
                     <span className="text-muted-foreground">Candidate Action:</span>
                     <span className="font-bold">{deal.candidate_action ?? "—"}</span>

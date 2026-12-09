@@ -1,0 +1,8 @@
+{
+  "status": "not_recorded",
+  "cache_file": "evals/recorded/planner_cache.jsonl",
+  "model": null,
+  "prompt_version": null,
+  "recorded_at": null,
+  "note": "No live model responses are stored. Scripted gate results do not fill this gap. Record a cassette with: python evals/run_eval.py --live"
+}

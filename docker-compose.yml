@@ -1,21 +1,53 @@
-version: "3.8"
+# API only. Phoenix is optional: docker compose --profile observability up
+# Copy .env.example to .env before putting provider or Razorpay secrets here.
+# The API boots with the defaults below when those secrets are absent.
+# Negotiation then returns 503 until a provider key is set. Payments stay unconfigured.
 
 services:
-  phoenix:
-    image: arizephoenix/phoenix:latest
-    container_name: counter-phoenix
+  api:
+    build:
+      context: ./backend
     ports:
-      - "6006:6006" # Arize Phoenix UI
-      - "4317:4317" # OTLP gRPC collector
-      - "4318:4318" # OTLP HTTP collector
+      - "8000:8000"
     environment:
-      - PHOENIX_PORT=6006
-      - PHOENIX_HOST=0.0.0.0
-    restart: unless-stopped
+      DATABASE_URL: sqlite+aiosqlite:///./data/counter.db
+      FRONTEND_URL: http://localhost:8080
+      BACKEND_URL: http://localhost:8000
+      MODEL_PROVIDER: ${MODEL_PROVIDER:-openrouter}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-openai/gpt-5.4-mini}
+      OPENROUTER_FALLBACK_MODEL: ${OPENROUTER_FALLBACK_MODEL:-anthropic/claude-sonnet-4.6}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+    volumes:
+      - counter-data:/app/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
 
-  redis:
-    image: redis:7-alpine
-    container_name: counter-redis
+  phoenix:
+    profiles: ["observability"]
+    image: arizephoenix/phoenix:latest
     ports:
-      - "6379:6379"
-    restart: unless-stopped
+      - "6006:6006"
+      - "4317:4317"
+      - "4318:4318"
+    environment:
+      PHOENIX_PORT: "6006"
+      PHOENIX_HOST: 0.0.0.0
+
+volumes:
+  counter-data:

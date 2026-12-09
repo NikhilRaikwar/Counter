@@ -7,9 +7,13 @@ from typing import Any, Protocol
 
 from pydantic import ValidationError
 
+from app.ai.provider import attempt_schedule, build_chat_model, resolve_provider
 from app.config import Settings
 from app.domain.policies.prompts import build_extraction_messages
 from app.domain.policies.schemas import ExtractionModelOutput, TrustedOfferContext
+from app.observability.logging import get_logger
+
+logger = get_logger("counter.extraction")
 
 
 class PolicyExtractionFailure(Exception):
@@ -37,26 +41,32 @@ class PolicyExtractor(Protocol):
 
 
 class OpenRouterPolicyExtractor:
-    """Bounded ChatOpenAI adapter: primary twice, then fallback once."""
+    """Bounded adapter: primary attempts, then one fallback. Provider is configurable."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self.provider = resolve_provider(settings)
 
     async def extract(self, offer: TrustedOfferContext, rules_text: str) -> ModelExtraction:
-        if self.settings.openrouter_api_key is None:
+        if not self.provider.api_key:
             raise PolicyExtractionFailure("Policy extraction is unavailable")
 
-        attempts = [
-            (self.settings.openrouter_model, False),
-            (self.settings.openrouter_model, False),
-            (self.settings.openrouter_fallback_model, True),
-        ]
-        for model_name, fallback_used in attempts:
+        for model_name, fallback_used in attempt_schedule(self.provider):
             try:
                 return await self._attempt(model_name, fallback_used, offer, rules_text)
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as exc:
+                logger.warning(
+                    "model_attempt_failed",
+                    extra={
+                        "provider": self.provider.name,
+                        "model": model_name,
+                        "fallback": fallback_used,
+                        "error_type": type(exc).__name__,
+                        "operation": "extract",
+                    },
+                )
                 continue
         raise PolicyExtractionFailure("Policy extraction is unavailable")
 
@@ -67,16 +77,7 @@ class OpenRouterPolicyExtractor:
         offer: TrustedOfferContext,
         rules_text: str,
     ) -> ModelExtraction:
-        from langchain_openai import ChatOpenAI
-
-        model = ChatOpenAI(
-            model=model_name,
-            api_key=self.settings.openrouter_api_key.get_secret_value(),
-            base_url=str(self.settings.openrouter_base_url).rstrip("/"),
-            timeout=self.settings.openrouter_timeout_seconds,
-            max_retries=0,
-            temperature=0,
-        )
+        model = build_chat_model(self.provider, model_name, temperature=0)
         structured = model.with_structured_output(
             ExtractionModelOutput,
             method="json_schema",

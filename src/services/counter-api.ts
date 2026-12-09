@@ -100,6 +100,7 @@ export type PaymentStatus = {
 
 export type MerchantDeal = {
   id: string;
+  trace_id?: string | null;
   status: string;
   current_round: number;
   candidate_action: string | null;
@@ -141,6 +142,8 @@ export type PublicOffer = {
 
 export type DealTelemetry = {
   deal_id: string;
+  trace_id?: string | null;
+  prompt_version?: string | null;
   available: boolean;
   turns_count: number;
   total_cost_usd?: number;

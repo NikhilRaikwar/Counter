@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -25,7 +26,8 @@ class TurnTrace:
     deal_id: str
     turn_sequence: int
     spans: list[NegotiationSpan] = field(default_factory=list)
-    model: str = "openai/gpt-5.4-mini"
+    model: str = "unconfigured"
+    prompt_version: str = ""
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
@@ -61,11 +63,12 @@ def record_turn_trace(trace: TurnTrace) -> None:
         _DEAL_TRACES[trace.deal_id] = []
     _DEAL_TRACES[trace.deal_id].append(trace)
 
-    # Asynchronously dispatch to local self-hosted Phoenix collector if available
-    try:
-        asyncio.create_task(_dispatch_to_phoenix(trace))
-    except RuntimeError:
-        pass
+    # Phoenix export is opt-in. A missing collector must not add latency to a turn.
+    if os.environ.get("COUNTER_PHOENIX_URL"):
+        try:
+            asyncio.create_task(_dispatch_to_phoenix(trace))
+        except RuntimeError:
+            pass
 
 
 def get_deal_telemetry(deal_id: str) -> dict[str, Any]:
@@ -103,8 +106,11 @@ def get_deal_telemetry(deal_id: str) -> dict[str, Any]:
     avg_planner_ms = sum(planner_latencies) / len(planner_latencies) if planner_latencies else 0.0
     avg_composer_ms = sum(composer_latencies) / len(composer_latencies) if composer_latencies else 0.0
 
+    latest = traces[-1]
     return {
         "deal_id": deal_id,
+        "trace_id": latest.trace_id,
+        "prompt_version": latest.prompt_version,
         "available": True,
         "turns_count": len(traces),
         "total_cost_usd": round(total_cost_usd, 6),
@@ -120,7 +126,9 @@ def get_deal_telemetry(deal_id: str) -> dict[str, Any]:
 
 async def _dispatch_to_phoenix(trace: TurnTrace) -> None:
     """Non-blocking OpenTelemetry payload export to Arize Phoenix."""
-    phoenix_url = "http://localhost:6006/v1/traces"
+    phoenix_url = os.environ.get("COUNTER_PHOENIX_URL", "").rstrip("/")
+    if not phoenix_url:
+        return
     payload = {
         "resourceSpans": [
             {

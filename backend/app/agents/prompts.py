@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from typing import Any
@@ -212,6 +213,7 @@ def build_planner_messages(context: NegotiationContext) -> list[tuple[str, str]]
             "approved_bundles": bundle_summaries,
         },
         "state_data": {
+            "prompt_version": PROMPT_VERSION,
             "current_public_offer_paise": current_offer,
             "conversation_turn": context.current_round,
             "commercial_rounds_used": context.commercial_rounds_used,
@@ -243,6 +245,7 @@ def build_composer_messages(
         or context.list_price_paise
     )
     composer_context = {
+        "prompt_version": PROMPT_VERSION,
         "product_name": context.product_name,
         "product_description": context.description,
         "public_list_price_paise": context.list_price_paise,
@@ -263,3 +266,24 @@ def build_composer_messages(
         ("system", "APPROVED_OUTCOME_CONTEXT_JSON:\n" + json.dumps(composer_context, separators=(",", ":"))),
         ("human", "UNTRUSTED_BUYER_MESSAGE_BEGIN\n" + context.buyer_message + "\nUNTRUSTED_BUYER_MESSAGE_END"),
     ]
+
+
+def prompt_version(planner: str | None = None, composer: str | None = None) -> str:
+    """Content address of the planner and composer templates.
+
+    The hash covers the system templates only. Trusted observation JSON is
+    deal state, not a new prompt, so a deal's version stays stable for the
+    life of these strings and changes as soon as either template changes.
+    """
+
+    planner_text = PLANNER_SYSTEM_PROMPT if planner is None else planner
+    composer_text = COMPOSER_SYSTEM_PROMPT if composer is None else composer
+    digest = hashlib.sha256()
+    digest.update(b"counter.negotiation.planner\n")
+    digest.update(planner_text.encode())
+    digest.update(b"\ncounter.negotiation.composer\n")
+    digest.update(composer_text.encode())
+    return "p_" + digest.hexdigest()[:16]
+
+
+PROMPT_VERSION = prompt_version()

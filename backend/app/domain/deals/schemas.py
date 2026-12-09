@@ -54,6 +54,7 @@ class BuyerTurnResponse(StrictDealSchema):
 
 class MerchantDealSummary(StrictDealSchema):
     id: str
+    trace_id: str | None = None
     status: str
     current_round: int
     candidate_action: str | None
