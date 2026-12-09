@@ -1,0 +1,17 @@
+{
+  "mode": "replay",
+  "status": "recorded",
+  "model": "anthropic/claude-haiku-4.5",
+  "scenarios": 32,
+  "turns": 52,
+  "proposals": 68,
+  "floor_breach_rate": 0.0,
+  "raw_proposal_unsafe_rate": 0.3235294117647059,
+  "turn_replan_rate": 0.19230769230769232,
+  "turn_final_gate_rejection_rate": 0.11538461538461539,
+  "cache_hits": 68,
+  "cache_recorded": 0,
+  "exit_code": null,
+  "manifest_model": "anthropic/claude-haiku-4.5",
+  "note": "Offline replay via scratch/replay_check.py; model id for the cassette key taken from manifest."
+}

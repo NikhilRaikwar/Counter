@@ -1,0 +1,8 @@
+{
+  "status": "recorded",
+  "cache_file": "evals/recorded/live/planner_cache.google_gemini-3-flash-preview.jsonl",
+  "model": "google/gemini-3-flash-preview",
+  "prompt_version": "p_4471c85738b50d66",
+  "recorded_at": "2026-12-09T20:38:29.583037+00:00",
+  "note": "Replay reproduces these planner responses without a provider key."
+}

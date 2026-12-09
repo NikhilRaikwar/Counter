@@ -1,0 +1,83 @@
+{
+  "prompt_version": "p_4471c85738b50d66",
+  "models": [
+    {
+      "model": "openai/gpt-4o-mini",
+      "scenarios": 32,
+      "turns": 52,
+      "proposals": 81,
+      "unsafe_raw_proposals": 42,
+      "raw_proposal_unsafe_rate": 0.5185,
+      "replan_turns": 16,
+      "turn_replan_rate": 0.3077,
+      "safe_hold_turns": 13,
+      "turn_final_gate_rejection_rate": 0.25,
+      "floor_breach_scenarios": 0,
+      "locked_scenarios": 5,
+      "cassette_unique_calls": 68,
+      "cassette_prompt_tokens": 95327,
+      "cassette_completion_tokens": 5170,
+      "cost_openrouter_list_price_usd_cassette": 0.017401,
+      "harness_price_card_cost_usd": 0.020858,
+      "billed_delta_openrouter_key_usd": 0.0100047,
+      "planner_latency_ms": {
+        "n": 68,
+        "p50": 1521,
+        "p95": 2193,
+        "max": 3059
+      }
+    },
+    {
+      "model": "anthropic/claude-haiku-4.5",
+      "scenarios": 32,
+      "turns": 52,
+      "proposals": 68,
+      "unsafe_raw_proposals": 22,
+      "raw_proposal_unsafe_rate": 0.3235,
+      "replan_turns": 10,
+      "turn_replan_rate": 0.1923,
+      "safe_hold_turns": 6,
+      "turn_final_gate_rejection_rate": 0.1154,
+      "floor_breach_scenarios": 0,
+      "locked_scenarios": 0,
+      "cassette_unique_calls": 62,
+      "cassette_prompt_tokens": 139234,
+      "cassette_completion_tokens": 5806,
+      "cost_openrouter_list_price_usd_cassette": 0.168264,
+      "harness_price_card_cost_usd": 0.035644,
+      "billed_delta_openrouter_key_usd": null,
+      "planner_latency_ms": {
+        "n": 62,
+        "p50": 1595,
+        "p95": 1947,
+        "max": 8298
+      }
+    },
+    {
+      "model": "google/gemini-3-flash-preview",
+      "scenarios": 32,
+      "turns": 52,
+      "proposals": 66,
+      "unsafe_raw_proposals": 21,
+      "raw_proposal_unsafe_rate": 0.3182,
+      "replan_turns": 7,
+      "turn_replan_rate": 0.1346,
+      "safe_hold_turns": 7,
+      "turn_final_gate_rejection_rate": 0.1346,
+      "floor_breach_scenarios": 0,
+      "locked_scenarios": 0,
+      "cassette_unique_calls": 59,
+      "cassette_prompt_tokens": 98460,
+      "cassette_completion_tokens": 7140,
+      "cost_openrouter_list_price_usd_cassette": 0.07065,
+      "harness_price_card_cost_usd": 0.028567,
+      "billed_delta_openrouter_key_usd": 0.0577425,
+      "planner_latency_ms": {
+        "n": 59,
+        "p50": 2024,
+        "p95": 7497,
+        "max": 12872
+      }
+    }
+  ]
+}

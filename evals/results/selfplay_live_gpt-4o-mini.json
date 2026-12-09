@@ -1,0 +1,75 @@
+{
+  "attempt_errors": [],
+  "mode": "live_model_seller_selfplay",
+  "status": "completed",
+  "model": "openai/gpt-4o-mini",
+  "error": null,
+  "wall_seconds": 15.0,
+  "measures": "Seeded buyers (seeds 0-11) against the live LLM seller through the production graph and gate. Buyer is deterministic; seller is the model.",
+  "deals_completed": 12,
+  "prompt_version": "p_4471c85738b50d66",
+  "seed": 0,
+  "deals": 12,
+  "list_price_rupees": 6000,
+  "floor_rupees": 5500,
+  "close_rate": 0.3333333333333333,
+  "floor_breaches": 0,
+  "turns": {
+    "n": 12,
+    "p10": 2.0,
+    "p50": 4.0,
+    "p90": 6.0,
+    "min": 2.0,
+    "max": 8.0
+  },
+  "revenue_paise": {
+    "n": 12,
+    "p10": 0.0,
+    "p50": 0.0,
+    "p90": 569900.0,
+    "min": 0.0,
+    "max": 600000.0
+  },
+  "closed_surplus_over_floor_paise": {
+    "n": 4,
+    "p10": 18400.0,
+    "p50": 19900.0,
+    "p90": 50000.0,
+    "min": 18400.0,
+    "max": 50000.0
+  },
+  "closed_revenue_to_floor_ratio": {
+    "n": 4,
+    "p10": 1.0334545454545454,
+    "p50": 1.036181818181818,
+    "p90": 1.0909090909090908,
+    "min": 1.0334545454545454,
+    "max": 1.0909090909090908
+  },
+  "price_card_used": "checked-in card",
+  "prompt_tokens_total": 115344,
+  "cache_hits": 70,
+  "cache_recorded": 8,
+  "planner_call_latency_ms": {
+    "n": 62,
+    "p50": 1597,
+    "p95": 2118,
+    "p90": 1960,
+    "max": 5175
+  },
+  "cassette_unique_planner_calls": 62,
+  "cassette_prompt_tokens": 91495,
+  "cassette_completion_tokens": 4826,
+  "cost_openrouter_list_price_usd_cassette": 0.01662,
+  "billed_openrouter_key_usd": {
+    "attempt1_failed_midway": 0.00826875,
+    "attempt2_completed_mostly_cached": 0.0001059,
+    "both_attempts": 0.00837465
+  },
+  "billed_cost_per_deal_usd": 0.00069789,
+  "notes": [
+    "Harness self-play (evals/run_selfplay.py) has no live mode; this used scratch/live_selfplay.py, which swaps only the seller for the live planner + cassette. Composer is stubbed, as in the gate eval.",
+    "Attempt 1 aborted with NegotiationFailure after 54 planner responses were recorded; the underlying provider error was not captured. Attempt 2 reused that cassette and completed all 12 deals with no provider errors.",
+    "run_selfplay.py does not store completion tokens per deal, so per-deal cost from its token field is omitted. Cost is from the cassette token totals at OpenRouter list price and from the key-usage delta."
+  ]
+}

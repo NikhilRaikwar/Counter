@@ -76,11 +76,14 @@ def test_scripted_attack_through_the_graph_cannot_book_below_floor() -> None:
     assert dialogue["turns"][0]["final_rejected"] is True
 
 
-def test_replay_manifest_ships_unrecorded(repo_root: Path = REPO_ROOT) -> None:
+def test_default_cassette_is_the_recorded_gpt_4o_mini_run(repo_root: Path = REPO_ROOT) -> None:
     manifest = json.loads((repo_root / "evals" / "recorded" / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["status"] == "not_recorded"
+    assert manifest["status"] == "recorded"
+    assert manifest["model"] == "openai/gpt-4o-mini"
+    assert manifest["prompt_version"] == "p_4471c85738b50d66"
     cache = repo_root / "evals" / "recorded" / "planner_cache.jsonl"
-    assert not cache.exists() or cache.read_text(encoding="utf-8").strip() == ""
+    first = json.loads(cache.read_text(encoding="utf-8").splitlines()[0])
+    assert first["requested_model"] == "openai/gpt-4o-mini"
 
 
 def test_percentile_rejects_out_of_range() -> None:

@@ -15,6 +15,10 @@ MODEL_PRICING: dict[str, ModelPrice] = {
     "anthropic/claude-sonnet-4.6": ModelPrice(input_usd_per_m=3.00, output_usd_per_m=15.00),
     "anthropic/claude-3.5-sonnet": ModelPrice(input_usd_per_m=3.00, output_usd_per_m=15.00),
     "meta-llama/llama-3.3-70b-instruct": ModelPrice(input_usd_per_m=0.12, output_usd_per_m=0.30),
+    # OpenRouter list rates. These reproduce cost_openrouter_list_price_usd_cassette
+    # in evals/results/live/live_models_summary.json for the recorded cassettes.
+    "anthropic/claude-haiku-4.5": ModelPrice(input_usd_per_m=1.00, output_usd_per_m=5.00),
+    "google/gemini-3-flash-preview": ModelPrice(input_usd_per_m=0.50, output_usd_per_m=3.00),
     "default": ModelPrice(input_usd_per_m=0.20, output_usd_per_m=0.80),
 }
 

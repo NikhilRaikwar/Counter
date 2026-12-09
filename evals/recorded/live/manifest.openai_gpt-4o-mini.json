@@ -1,0 +1,8 @@
+{
+  "status": "recorded",
+  "cache_file": "evals/recorded/planner_cache.jsonl",
+  "model": "openai/gpt-4o-mini",
+  "prompt_version": "p_4471c85738b50d66",
+  "recorded_at": "2026-12-09T20:27:27.730390+00:00",
+  "note": "Replay reproduces these planner responses without a provider key."
+}

@@ -86,6 +86,7 @@ class CachingPlanner:
         inner: OpenRouterNegotiationModel | None,
         cache_path: Path,
         refresh: bool,
+        model_name: str | None = None,
     ) -> None:
         self.inner = inner
         self.cache_path = cache_path
@@ -94,7 +95,15 @@ class CachingPlanner:
         self.misses = 0
         self.hits = 0
         self.recorded = 0
-        self.model_name = inner.provider.model if inner is not None else "recorded"
+        # The cassette key hashes the requested model id. Replay has no client,
+        # so the id has to come from the manifest. The placeholder "recorded"
+        # matches nothing that was written during a live run.
+        if inner is not None:
+            self.model_name = inner.provider.model
+        elif model_name:
+            self.model_name = model_name
+        else:
+            self.model_name = "recorded"
 
     async def propose(self, context: NegotiationContext) -> NegotiationProposal:
         key = planner_cache_key(context, self.model_name)

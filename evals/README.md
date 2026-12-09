@@ -9,7 +9,7 @@ Counter's money path is deterministic. The evals exist to show which part of the
 | `python evals/run_eval.py --mock` | Scripted planner, including deliberate capitulation on attack rows, through the production graph (`planner → gate → replan → safe hold`) | The gate held. Not a model measurement. |
 | `python evals/run_eval.py --ablation` | Same price and action, two different free-text messages, compared as JSON | The gate ignores proposal prose. |
 | `python evals/run_eval.py --live` | Configured provider. Every planner response is appended to `evals/recorded/planner_cache.jsonl` | Model behavior, for that model and prompt version only. |
-| `python evals/run_eval.py --replay` | The cassette, no network | The same live run again. Refuses to run when the manifest says `not_recorded`. |
+| `python evals/run_eval.py --replay` | The cassette, no network. The model id comes from the manifest, because it is part of the cache key. | The committed gpt-4o-mini run again. `--manifest` selects another recorded model. |
 | `python evals/run_selfplay.py --seeded --deals 64 --seed 0` | Seeded buyers, policy-following seller, production graph | Strategy economics. Token cost is zero because no model is called. |
 
 `--live` exits before printing metrics when no credential is set. It does not substitute the scripted planner.

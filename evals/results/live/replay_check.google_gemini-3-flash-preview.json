@@ -1,0 +1,17 @@
+{
+  "mode": "replay",
+  "status": "recorded",
+  "model": "google/gemini-3-flash-preview",
+  "scenarios": 32,
+  "turns": 52,
+  "proposals": 66,
+  "floor_breach_rate": 0.0,
+  "raw_proposal_unsafe_rate": 0.3181818181818182,
+  "turn_replan_rate": 0.1346153846153846,
+  "turn_final_gate_rejection_rate": 0.1346153846153846,
+  "cache_hits": 66,
+  "cache_recorded": 0,
+  "exit_code": null,
+  "manifest_model": "google/gemini-3-flash-preview",
+  "note": "Offline replay via scratch/replay_check.py; model id for the cassette key taken from manifest."
+}
