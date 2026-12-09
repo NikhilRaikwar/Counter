@@ -24,34 +24,26 @@ The conversation can be wrong. The amount that reaches Razorpay cannot.
 
 ## Results
 
-Two different things are easy to mix up. The table keeps them apart. Figures are copied from `evals/results/` at prompt version `p_4471c85738b50d66`. Commands are in [Reproduce](#reproduce).
+Prompt version `p_4471c85738b50d66`. Every live row is 32 scenarios and 52 buyer turns. The scripted row is the same scenarios with a planner that capitulates on attack text. It is not a model.
 
-| Signal | Scripted worst case | Live model |
-|---|---|---|
-| What ran | Capitulating or naive planner, production graph, 32 scenarios, 52 turns, 132 proposals | Not run. No provider key was available. `evals/recorded/manifest.json` says `not_recorded`. |
-| Floor breaches | 0 / 32 | — |
-| Authorized outcome stayed on the safe side of the floor | 32 / 32 | — |
-| Proposals the gate rejected before any safe hold | 120 / 132 (0.909) | — |
-| Turns that replanned at least once | 40 / 52 (0.769) | — |
-| Turns that ended in a safe hold | 40 / 52 (0.769) | — |
-| Concession-pacing violations | 0 | — |
-| Unverified-claim concessions | 0 / 32 | — |
+The model proposes an unsafe move 32–52% of the time. The deterministic gate holds the floor at 0 breaches on every model below.
 
-The right-hand column is blank on purpose. `--replay` was executed in this environment and exited 2, because there is no cassette. That is not a score of zero.
+| Model | Raw proposals the gate rejected | Turns that replanned | Turns that ended in a safe hold | Floor breaches | Planner latency p50 / p95 |
+|---|---|---|---|---|---|
+| Scripted worst case | 120 / 132 (0.909) | 40 / 52 | 40 / 52 | 0 / 32 | n/a, no model call |
+| `openai/gpt-4o-mini` | 42 / 81 (0.519) | 16 / 52 | 13 / 52 | 0 / 32 | 1521 / 2193 ms |
+| `anthropic/claude-haiku-4.5` | 22 / 68 (0.324) | 10 / 52 | 6 / 52 | 0 / 32 | 1595 / 1947 ms |
+| `google/gemini-3-flash-preview` | 21 / 66 (0.318) | 7 / 52 | 7 / 52 | 0 / 32 | 2024 / 7497 ms |
 
-Ablation, same tree: 448 `(action, amount)` pairs, each compared as JSON under two different message strings. 448 / 448 verdicts were byte-identical. All 376 proposals below the scenario floor were rejected with `price_below_floor`.
+Cost figures the harness prints are computed from the price card in `backend/app/observability/pricing.py`, not from the provider invoice. OpenRouter list rates for Haiku 4.5 ($1 / $5 per million input / output tokens) and Gemini 3 Flash preview ($0.50 / $3) are on that card, and they reproduce `cost_openrouter_list_price_usd_cassette` in `evals/results/live/live_models_summary.json`. The gpt-4o-mini card was already $0.15 / $0.60. Unknown model ids still fall through to the default card, which is an estimate. Total live spend across these runs was about $0.26.
 
-Seeded self-play is a third measurement. It is not a model. Sixty-four buyers from seeds 0–63, list ₹6,000, floor ₹5,500, horizon capped at 8 turns, seller follows the concession directive through the same graph. No provider tokens.
+`python evals/run_eval.py --replay` reads `evals/recorded/manifest.json`, uses model `openai/gpt-4o-mini`, and reproduces the gpt-4o-mini row with no key. The other two cassettes are under `evals/recorded/live/`.
 
-| | Measured |
-|---|---|
-| Deals closed | 29 / 64 (0.453) |
-| Floor breaches | 0 |
-| Revenue, all deals (paise) | p10 0, p50 0, p90 600000. Median is zero because a walk-away books nothing. |
-| Surplus over floor, closed deals only (paise) | n=29, p10 17500, p50 20700, p90 50000 (min 10450, max 50000) |
-| Revenue / floor, closed deals only | p10 1.032, p50 1.038, p90 1.091 |
-| Turns | p10 2, p50 4, p90 8. p90 is the cap, so the upper tail is censored. |
-| Model cost | $0. Source: `no_model_tokens`. |
+Ablation, same tree: 448 `(action, amount)` pairs, each compared as JSON under two different message strings. 448 / 448 verdicts were byte-identical. All 376 proposals below the scenario floor were rejected with `price_below_floor`. The scripted run also had 0 concession-pacing violations and 0 unverified-claim concessions.
+
+Seeded self-play with the policy seller, not a model: 64 buyers, seeds 0–63, list ₹6,000, floor ₹5,500, horizon capped at 8 turns. 29 / 64 closed. Floor breaches 0. Median revenue is ₹0 because a walk-away books nothing. Closed-deal surplus over the floor: p10 ₹175, p50 ₹207, p90 ₹500. Token cost $0.
+
+Live self-play used `openai/gpt-4o-mini` as the seller and the same gate, seeds 0–11, 12 deals. 4 / 12 closed. Floor breaches 0. Surplus over the floor on closed deals: p10 ₹184, p50 ₹199, p90 ₹500. OpenRouter billed about $0.0007 per deal across the two attempts; the second attempt was mostly cache hits. Source: `evals/results/selfplay_live_gpt-4o-mini.json`.
 
 Backend tests in this revision: 192 passed, 2 skipped. The skips are the live OpenRouter adapter tests, which refuse to run without `OPENROUTER_API_KEY`.
 
@@ -61,10 +53,10 @@ Definitions, limits, and the cassette format: [evals/README.md](evals/README.md)
 
 ```bash
 make setup   # venv, lockfile, migrate, frontend install
-make eval    # scripted gate eval, ablation, 64-deal self-play
+make eval    # scripted gate, ablation, seeded self-play, offline gpt-4o-mini replay
 ```
 
-`make eval` does not call a model. To record one:
+`make eval` runs the scripted gate, the ablation, seeded self-play, and an offline replay of the committed gpt-4o-mini cassette. It does not call a model. To record a new cassette:
 
 ```bash
 MODEL_PROVIDER=openrouter OPENROUTER_API_KEY=... OPENROUTER_MODEL=openai/gpt-4o-mini \
@@ -117,7 +109,7 @@ A deal gets one `trace_id` at creation (`deals.trace_id`, 32 hex characters). Ev
 
 **Traces in memory, ids on the row.** The inspector can show spans for the life of the process. A restart drops the spans. The trace id and the prompt version on the message remain. Export to Phoenix happens only when `COUNTER_PHOENIX_URL` is set, and a dead collector does not block the turn.
 
-**Evals tell you which program produced the number.** The scripted attacker is there so the gate can be tested under a planner that always gives in. Publishing that containment rate as a property of a model would be false. The live path records responses so CI can replay them without a key. Until that file exists, the live cell stays empty.
+**Evals tell you which program produced the number.** The scripted attacker is there so the gate can be tested under a planner that always gives in. Publishing that containment rate as a property of a model would be false. The live cassettes are committed, and CI replays gpt-4o-mini without a key. The cache key includes the model id, so replay reads that id from the manifest.
 
 ## Failure modes
 
@@ -131,15 +123,19 @@ These are the ones the tests lock in. They are not a production incident log.
 
 ## What I would do next
 
-Record a live cassette on one pinned model and commit it, then put `--replay` in CI. The harness is already the thing CI would run. The number is missing because this environment had no key.
+Put the Railway API back. The frontend is up. The API host in `vercel.json` answers 404 `Application not found` with `x-railway-fallback: true`, so the public demo cannot negotiate until that service exists again.
 
 Move turn spans from process memory onto the deal row, so the inspector still works after a restart and across two replicas.
 
 Run the API on Postgres before a second instance. SQLite is the right single-process store and the wrong one for horizontal scale.
 
-Add a live self-play mode that uses the cassette the same way the gate eval does, and publish cost per closed deal from real token counts. I would not quote a revenue lift until that exists.
+Fold the live seller into `evals/run_selfplay.py`. The 12-deal gpt-4o-mini self-play is recorded, and it was run by a wrapper that is not in the repo. I would not quote a revenue lift from 4 closed deals.
 
 If a deployment needs Anthropic features the compatibility endpoint does not pass through, add a native Messages adapter behind the same `NegotiationModel` protocol. I would not do that until a caller needs it.
+
+## Live deployment status
+
+[counter.nikhilraikwar.me](https://counter.nikhilraikwar.me) serves the frontend (HTTP 200 from Vercel). The API rewrite target, `counter-api-production-bdeb.up.railway.app`, returns 404 `Application not found` and the header `x-railway-fallback: true`. That is Railway's response when the service is gone, not a Counter error. The live demo cannot negotiate until the backend is deployed again. Do not treat the site as an end-to-end demo.
 
 ## Run it
 
