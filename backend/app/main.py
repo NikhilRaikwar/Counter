@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.config import Settings, get_settings
 from app.db.session import create_engine, create_session_factory, verify_database
 from app.errors import install_error_handlers
+from app.observability.logging import configure_logging
 from app.api.offers import router as offers_router
 from app.api.policies import router as policies_router
 from app.api.deals import router as deals_router
@@ -34,6 +35,7 @@ def create_app(
     payment_links_client: Any | None = None,
 ) -> FastAPI:
     resolved = settings or get_settings()
+    configure_logging(resolved.log_level, resolved.log_format)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

@@ -33,12 +33,18 @@ def test_merchant_private_deal_reads_require_offer_capability_and_expose_audit_n
         deal = listing.json()["deals"][0]
         assert deal["candidate_validation_status"] == "failed"
         assert "price_below_floor" in deal["candidate_violation_codes"]
+        assert isinstance(deal["trace_id"], str) and len(deal["trace_id"]) == 32
 
         detail = client.get(
             f"{path}/{deal['id']}",
             headers={"X-Counter-Management-Capability": merchant_capability},
         )
         assert detail.status_code == 200
+        counter_messages = [
+            item for item in detail.json()["messages"] if item["sender"] == "counter"
+        ]
+        assert counter_messages[0]["metadata"]["trace_id"] == deal["trace_id"]
+        assert counter_messages[0]["metadata"]["prompt_version"].startswith("p_")
         serialized = detail.text.lower()
         assert "policy_check_failed" in serialized
         for forbidden in (

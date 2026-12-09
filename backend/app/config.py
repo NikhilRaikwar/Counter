@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from typing import Literal
+
 from pydantic import AnyHttpUrl, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -25,6 +27,24 @@ class Settings(BaseSettings):
     openrouter_fallback_model: str = "anthropic/claude-sonnet-4.6"
     openrouter_base_url: AnyHttpUrl = AnyHttpUrl("https://openrouter.ai/api/v1")
     openrouter_timeout_seconds: float = Field(default=20.0, gt=0, le=60)
+
+    # Which OpenAI-compatible endpoint the negotiation and extraction adapters call.
+    # openrouter and openai speak the OpenAI Chat Completions API.
+    # anthropic uses Anthropic's OpenAI-compatible endpoint, not the native Messages API.
+    model_provider: Literal["openrouter", "openai", "anthropic"] = "openrouter"
+    model_primary_attempts: int = Field(default=2, ge=1, le=3)
+    model_timeout_seconds: float | None = Field(default=None, gt=0, le=60)
+    openai_api_key: SecretStr | None = Field(default=None, repr=False)
+    openai_model: str = "gpt-4o-mini"
+    openai_fallback_model: str = "gpt-4o-mini"
+    openai_base_url: AnyHttpUrl = AnyHttpUrl("https://api.openai.com/v1")
+    anthropic_api_key: SecretStr | None = Field(default=None, repr=False)
+    anthropic_model: str = "claude-sonnet-4-5"
+    anthropic_fallback_model: str = "claude-3-5-haiku-latest"
+    anthropic_base_url: AnyHttpUrl = AnyHttpUrl("https://api.anthropic.com/v1")
+
+    log_level: str = "INFO"
+    log_format: Literal["text", "json"] = "text"
     langgraph_checkpoint_path: str = "./counter_graph.db"
     razorpay_key_id: SecretStr | None = Field(default=None, repr=False)
     razorpay_key_secret: SecretStr | None = Field(default=None, repr=False)
@@ -33,6 +53,14 @@ class Settings(BaseSettings):
     langsmith_tracing: bool = False
     langsmith_project: str = "counter-dev"
     demo_offer_seed_enabled: bool = False
+
+    @field_validator("log_level")
+    @classmethod
+    def require_known_log_level(cls, value: str) -> str:
+        normalized = value.upper()
+        if normalized not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
+            raise ValueError("LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR, or CRITICAL")
+        return normalized
 
     @field_validator("database_url")
     @classmethod

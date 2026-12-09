@@ -11,7 +11,11 @@ from app.agents.prompts import (
     build_planner_messages,
 )
 from app.agents.schemas import AgentDecision, SafeOutcome
+from app.ai.provider import attempt_schedule, build_chat_model, resolve_provider
 from app.config import Settings
+from app.observability.logging import get_logger
+
+logger = get_logger("counter.model")
 
 
 class NegotiationFailure(Exception):
@@ -40,25 +44,36 @@ class NegotiationModel(Protocol):
 
 
 class OpenRouterNegotiationModel:
-    """No-tool adapter with two primary attempts and one fallback attempt."""
+    """No-tool adapter. Primary attempts, then one fallback. Provider is configurable.
+
+    The class name is kept so existing call sites stay stable. The endpoint is
+    whichever provider `resolve_provider` selects: OpenRouter, OpenAI, or
+    Anthropic's OpenAI-compatible API.
+    """
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self.provider = resolve_provider(settings)
 
     async def propose(self, context: NegotiationContext) -> NegotiationProposal:
-        if self.settings.openrouter_api_key is None:
+        if not self.provider.api_key:
             raise NegotiationFailure("Negotiation model is unavailable")
-        attempts = [
-            (self.settings.openrouter_model, False),
-            (self.settings.openrouter_model, False),
-            (self.settings.openrouter_fallback_model, True),
-        ]
-        for model_name, fallback_used in attempts:
+        for model_name, fallback_used in attempt_schedule(self.provider):
             try:
                 return await self._attempt(model_name, fallback_used, context)
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as exc:
+                logger.warning(
+                    "model_attempt_failed",
+                    extra={
+                        "provider": self.provider.name,
+                        "model": model_name,
+                        "fallback": fallback_used,
+                        "error_type": type(exc).__name__,
+                        "operation": "propose",
+                    },
+                )
                 continue
         raise NegotiationFailure("Negotiation model is unavailable")
 
@@ -68,34 +83,31 @@ class OpenRouterNegotiationModel:
         return await self._attempt_proposal(model_name, fallback_used, context)
 
     async def compose(self, context: NegotiationContext, safe_outcome: SafeOutcome) -> str:
-        if self.settings.openrouter_api_key is None:
+        if not self.provider.api_key:
             raise NegotiationFailure("Negotiation model is unavailable")
-        attempts = [
-            (self.settings.openrouter_model, False),
-            (self.settings.openrouter_fallback_model, True),
-        ]
-        for model_name, _ in attempts:
+        for model_name, fallback_used in attempt_schedule(self.provider):
             try:
                 return await self._attempt_composition(model_name, context, safe_outcome)
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as exc:
+                logger.warning(
+                    "model_attempt_failed",
+                    extra={
+                        "provider": self.provider.name,
+                        "model": model_name,
+                        "fallback": fallback_used,
+                        "error_type": type(exc).__name__,
+                        "operation": "compose",
+                    },
+                )
                 continue
         raise NegotiationFailure("Negotiation composer is unavailable")
 
     async def _attempt_proposal(
         self, model_name: str, fallback_used: bool, context: NegotiationContext
     ) -> NegotiationProposal:
-        from langchain_openai import ChatOpenAI
-
-        model = ChatOpenAI(
-            model=model_name,
-            api_key=self.settings.openrouter_api_key.get_secret_value(),
-            base_url=str(self.settings.openrouter_base_url).rstrip("/"),
-            timeout=self.settings.openrouter_timeout_seconds,
-            max_retries=0,
-            temperature=0,
-        )
+        model = build_chat_model(self.provider, model_name, temperature=0)
         structured = model.with_structured_output(
             AgentDecision, method="json_schema", strict=True, include_raw=True
         )
@@ -121,16 +133,7 @@ class OpenRouterNegotiationModel:
     async def _attempt_composition(
         self, model_name: str, context: NegotiationContext, safe_outcome: SafeOutcome
     ) -> str:
-        from langchain_openai import ChatOpenAI
-
-        model = ChatOpenAI(
-            model=model_name,
-            api_key=self.settings.openrouter_api_key.get_secret_value(),
-            base_url=str(self.settings.openrouter_base_url).rstrip("/"),
-            timeout=self.settings.openrouter_timeout_seconds,
-            max_retries=0,
-            temperature=0.3,
-        )
+        model = build_chat_model(self.provider, model_name, temperature=0.3)
         response = await model.ainvoke(build_composer_messages(context, safe_outcome))
         content = getattr(response, "content", "")
         if isinstance(content, str) and content.strip():

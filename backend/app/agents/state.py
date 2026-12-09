@@ -31,6 +31,9 @@ class NegotiationState(TypedDict, total=False):
     safe_outcome: dict[str, object]
     response_text: str
     events: list[str]
+    model_metadata: dict[str, object]
+    model_calls: list[dict[str, object]]
+    gate_latencies_ms: list[float]
     is_valid: bool
     violations: list[str]
     raw_composed_text: str

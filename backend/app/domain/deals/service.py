@@ -2,14 +2,16 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal
+from time import perf_counter
 from typing import Any
+from uuid import uuid4
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.graph import GraphRuntimeContext
 from app.agents.model import NegotiationFailure, NegotiationModel
-from app.agents.prompts import NegotiationContext
+from app.agents.prompts import PROMPT_VERSION, NegotiationContext
 from app.agents.schemas import AgentAction, AgentDecision
 from app.db.models import Deal, DealMessage, DealStatus, MessageSender
 from app.domain.deals.repository import DealRepository
@@ -37,8 +39,13 @@ from app.domain.policies.strategy import (
     validate_strategy,
 )
 from app.errors import ApplicationError
+from app.observability.logging import get_logger
+from app.observability.pricing import calculate_token_cost
+from app.observability.tracing import TurnTrace, record_turn_trace
 from app.domain.offers.repository import OfferRepository
 from app.domain.offers.service import OfferService
+
+logger = get_logger("counter.deals")
 
 PRIVATE_RESPONSE_MARKERS = (
     "floor price",
@@ -65,12 +72,14 @@ class DealService:
             if offer is None or policy is None:
                 raise ApplicationError("public_offer_not_found", "Public offer not found", 404)
             capability = generate_deal_capability()
+            trace_id = uuid4().hex
             deal = Deal(
                 offer_id=offer.id,
                 policy_version_id=policy.id,
                 public_session_token_hash=hash_deal_capability(capability),
                 status=DealStatus.NEGOTIATING,
                 current_round=0,
+                trace_id=trace_id,
             )
             self.session.add(deal)
             await self.session.flush()
@@ -214,13 +223,25 @@ class DealService:
                 buyer_offer_paise=buyer_offer,
                 max_replan_attempts=2,
             )
+            if not deal.trace_id:
+                deal.trace_id = uuid4().hex
             try:
+                started = perf_counter()
                 result = await self.graph.ainvoke(
                     state,
                     config={"configurable": {"thread_id": deal.id}},
                     context=runtime,
                 )
+                turn_latency_ms = (perf_counter() - started) * 1000
             except NegotiationFailure as exc:
+                logger.warning(
+                    "negotiation_unavailable",
+                    extra={
+                        "deal_id": deal.id,
+                        "trace_id": deal.trace_id,
+                        "error_type": type(exc).__name__,
+                    },
+                )
                 raise ApplicationError(
                     "negotiation_unavailable",
                     "Negotiation is temporarily unavailable; the turn was not recorded",
@@ -284,7 +305,17 @@ class DealService:
                     "strategy": result.get("strategy"),
                     "safe_outcome": safe_outcome_data,
                     "model": result.get("model_metadata", {}),
+                    "trace_id": deal.trace_id,
+                    "prompt_version": PROMPT_VERSION,
                 },
+            )
+            self._record_turn_trace(
+                deal_id=deal.id,
+                trace_id=deal.trace_id,
+                turn_sequence=next_turn,
+                result=result,
+                turn_latency_ms=turn_latency_ms,
+                validation_passed=validation_passed,
             )
             self.session.add_all([buyer_message, counter_message])
             deal.current_round = next_turn
@@ -454,6 +485,71 @@ class DealService:
         }
 
     @staticmethod
+    def _record_turn_trace(
+        *,
+        deal_id: str,
+        trace_id: str,
+        turn_sequence: int,
+        result: dict[str, Any],
+        turn_latency_ms: float,
+        validation_passed: bool,
+    ) -> None:
+        model_calls = list(result.get("model_calls") or [])
+        if not model_calls and result.get("model_metadata"):
+            model_calls = [result["model_metadata"]]
+        prompt_tokens = sum(int(call.get("prompt_tokens") or 0) for call in model_calls)
+        completion_tokens = sum(int(call.get("completion_tokens") or 0) for call in model_calls)
+        model_name = str(model_calls[-1].get("model") or "unconfigured") if model_calls else "unconfigured"
+        cost = calculate_token_cost(model_name, prompt_tokens, completion_tokens)
+        violations = (result.get("safe_outcome") or {}).get("violations") or []
+        trace = TurnTrace(
+            trace_id=trace_id,
+            deal_id=deal_id,
+            turn_sequence=turn_sequence,
+            model=model_name,
+            prompt_version=PROMPT_VERSION,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=prompt_tokens + completion_tokens,
+            total_latency_ms=turn_latency_ms,
+            cost_data=cost,
+        )
+        for call in model_calls:
+            trace.add_span(
+                "plan_and_propose",
+                float(call.get("latency_ms") or 0),
+                attributes={
+                    "model": call.get("model"),
+                    "replan_index": call.get("replan_index", 0),
+                    "prompt_version": PROMPT_VERSION,
+                    "fallback_used": bool(call.get("fallback_used")),
+                },
+            )
+        gate_latencies = list(result.get("gate_latencies_ms") or [])
+        trace.add_span(
+            "policy_gate",
+            float(sum(gate_latencies)),
+            attributes={
+                "validation_passed": validation_passed,
+                "replan_count": result.get("replan_count", 0),
+                "violation_codes": ",".join(str(code) for code in violations),
+                "checks": len(gate_latencies),
+            },
+        )
+        record_turn_trace(trace)
+        logger.info(
+            "deal_turn_completed",
+            extra={
+                "deal_id": deal_id,
+                "trace_id": trace_id,
+                "prompt_version": PROMPT_VERSION,
+                "replan_count": result.get("replan_count", 0),
+                "validation_passed": validation_passed,
+                "model": model_name,
+            },
+        )
+
+    @staticmethod
     def _response_from_messages(deal: Deal, counter: DealMessage) -> BuyerTurnResponse:
         candidate = (counter.metadata_json or {}).get("public_candidate", {})
         action = candidate.get("action", "clarify")
@@ -516,6 +612,7 @@ class MerchantDealReadService:
         payment = max(deal.payment_executions, key=lambda item: item.created_at, default=None)
         return MerchantDealSummary(
             id=deal.id,
+            trace_id=deal.trace_id,
             status=deal.status.value,
             current_round=deal.current_round,
             candidate_action=deal.candidate_action,

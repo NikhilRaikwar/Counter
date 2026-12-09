@@ -158,6 +158,7 @@ class Deal(TimestampMixin, Base):
     last_buyer_offer_paise: Mapped[int | None] = mapped_column(BigInteger)
     last_valid_counter_amount_paise: Mapped[int | None] = mapped_column(BigInteger)
     commercial_rounds_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    trace_id: Mapped[str | None] = mapped_column(String(32), unique=True)
 
     offer: Mapped[Offer] = relationship(back_populates="deals")
     policy_version: Mapped[PolicyVersion] = relationship(back_populates="deals")

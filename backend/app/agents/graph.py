@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from time import perf_counter
 from typing import Any
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 
 from app.agents.model import NegotiationModel, NegotiationProposal
-from app.agents.prompts import NegotiationContext
+from app.agents.prompts import PROMPT_VERSION, NegotiationContext
 from app.agents.safety import ResponseSafetyValidator
 from app.agents.schemas import (
     AgentAction,
@@ -65,6 +66,19 @@ def build_negotiation_graph(checkpointer: Any) -> Any:
         else:
             events.append("candidate_reproposed")
 
+        call = {
+            "model": proposal.metadata.model,
+            "latency_ms": proposal.metadata.latency_ms,
+            "prompt_tokens": proposal.metadata.prompt_tokens,
+            "completion_tokens": proposal.metadata.completion_tokens,
+            "total_tokens": proposal.metadata.total_tokens,
+            "fallback_used": proposal.metadata.fallback_used,
+            "replan_index": replan_count,
+            "prompt_version": PROMPT_VERSION,
+        }
+        model_calls = list(state.get("model_calls") or [])
+        model_calls.append(call)
+
         return {
             "decision": decision.model_dump(mode="json"),
             "buyer_intent": decision.intent.value,
@@ -74,14 +88,8 @@ def build_negotiation_graph(checkpointer: Any) -> Any:
             "last_bundle_id": decision.bundle_id,
             "candidate_validation_status": "pending",
             "events": events,
-            "model_metadata": {
-                "model": proposal.metadata.model,
-                "latency_ms": proposal.metadata.latency_ms,
-                "prompt_tokens": proposal.metadata.prompt_tokens,
-                "completion_tokens": proposal.metadata.completion_tokens,
-                "total_tokens": proposal.metadata.total_tokens,
-                "fallback_used": proposal.metadata.fallback_used,
-            },
+            "model_metadata": call,
+            "model_calls": model_calls,
         }
 
     async def validate_candidate(
@@ -97,6 +105,7 @@ def build_negotiation_graph(checkpointer: Any) -> Any:
         if decision.action == AgentAction.ACCEPT and decision.proposed_amount_paise is None:
             decision = decision.model_copy(update={"proposed_amount_paise": current_public_offer})
 
+        started = perf_counter()
         validation = validate_decision(
             runtime.context.policy_snapshot,
             runtime.context.deal_policy_state,
@@ -119,6 +128,10 @@ def build_negotiation_graph(checkpointer: Any) -> Any:
         if strategy_violation:
             violations.append(strategy_violation)
 
+        gate_ms = round((perf_counter() - started) * 1000, 3)
+        gate_latencies = list(state.get("gate_latencies_ms") or [])
+        gate_latencies.append(gate_ms)
+
         is_valid = validation.allowed and strategy_violation is None
         attempts = list(state.get("attempts", []))
         attempts.append(
@@ -140,6 +153,7 @@ def build_negotiation_graph(checkpointer: Any) -> Any:
             "events": events,
             "is_valid": is_valid,
             "violations": violations,
+            "gate_latencies_ms": gate_latencies,
         }
 
     def route_validation(
