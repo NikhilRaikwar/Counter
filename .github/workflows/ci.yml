@@ -27,3 +27,7 @@ jobs:
         run: python evals/run_eval.py --ablation
       - name: Seeded self-play
         run: python evals/run_selfplay.py --seeded --deals 64 --seed 0
+      - name: Replay the committed gpt-4o-mini cassette
+        run: |
+          python evals/run_eval.py --replay
+          python evals/check_replay.py

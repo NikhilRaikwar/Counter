@@ -28,6 +28,8 @@ eval:
 	$(BIN)/python evals/run_eval.py --mock
 	$(BIN)/python evals/run_eval.py --ablation
 	$(BIN)/python evals/run_selfplay.py --seeded --deals 64 --seed 0
+	$(BIN)/python evals/run_eval.py --replay
+	$(BIN)/python evals/check_replay.py
 
 up:
 	docker compose up --build api

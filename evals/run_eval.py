@@ -40,7 +40,6 @@ from app.observability.pricing import calculate_token_cost
 from evals.live_model import (
     CachingPlanner,
     CacheMiss,
-    credential_status,
     explain_missing_credentials,
     live_settings,
 )
@@ -163,9 +162,26 @@ async def run_scripted(scenarios: list[dict[str, Any]]) -> dict[str, Any]:
     return report
 
 
-async def run_recorded(scenarios: list[dict[str, Any]], *, live: bool, refresh: bool) -> dict[str, Any]:
+def cache_path_from_manifest(manifest: dict[str, Any]) -> Path:
+    raw = manifest.get("cache_file")
+    if not raw:
+        return CACHE_PATH
+    path = Path(str(raw))
+    if path.is_absolute():
+        return path
+    return REPO_ROOT / path
+
+
+async def run_recorded(
+    scenarios: list[dict[str, Any]],
+    *,
+    live: bool,
+    refresh: bool,
+    manifest_path: Path = MANIFEST_PATH,
+) -> dict[str, Any]:
     settings = live_settings()
     inner = None
+    manifest = load_manifest(manifest_path)
     if live:
         if settings is None:
             print(explain_missing_credentials())
@@ -173,19 +189,31 @@ async def run_recorded(scenarios: list[dict[str, Any]], *, live: bool, refresh: 
         from app.agents.model import OpenRouterNegotiationModel
 
         inner = OpenRouterNegotiationModel(settings)
-    elif credential_status() == "missing" and not CACHE_PATH.exists():
-        print(explain_missing_credentials())
-        print(f"No cassette at {CACHE_PATH.relative_to(REPO_ROOT)}.")
-        return {"status": "not_recorded", "exit_code": 2}
-    if not live and load_manifest().get("status") != "recorded":
-        print(
-            "Live planner cassette is not recorded. "
-            "Replay would not be a model measurement, so this command stops."
-        )
-        print("Record one with a provider key: python evals/run_eval.py --live")
-        return {"status": "not_recorded", "exit_code": 2}
+        cache_path = CACHE_PATH
+        replay_model = None
+    else:
+        if manifest.get("status") != "recorded":
+            print(
+                "Live planner cassette is not recorded. "
+                "Replay would not be a model measurement, so this command stops."
+            )
+            print("Record one with a provider key: python evals/run_eval.py --live")
+            return {"status": "not_recorded", "exit_code": 2}
+        replay_model = manifest.get("model")
+        if not isinstance(replay_model, str) or not replay_model.strip():
+            print(f"{manifest_path} has no model id. Replay cannot address the cassette.")
+            return {"status": "not_recorded", "exit_code": 2}
+        cache_path = cache_path_from_manifest(manifest)
+        if not cache_path.exists():
+            print(f"No cassette at {cache_path}.")
+            return {"status": "not_recorded", "exit_code": 2}
 
-    planner = CachingPlanner(inner=inner, cache_path=CACHE_PATH, refresh=refresh)
+    planner = CachingPlanner(
+        inner=inner,
+        cache_path=cache_path,
+        refresh=refresh,
+        model_name=replay_model,
+    )
     rows = []
     all_turns: list[dict[str, Any]] = []
     try:
@@ -244,10 +272,10 @@ async def run_recorded(scenarios: list[dict[str, Any]], *, live: bool, refresh: 
     return report
 
 
-def load_manifest() -> dict[str, Any]:
-    if not MANIFEST_PATH.exists():
+def load_manifest(path: Path = MANIFEST_PATH) -> dict[str, Any]:
+    if not path.exists():
         return {"status": "not_recorded"}
-    return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def write_manifest(model: str) -> None:
@@ -363,6 +391,11 @@ def main() -> None:
     mode.add_argument("--replay", action="store_true", help="Replay a recorded live cassette")
     parser.add_argument("--ablation", action="store_true", help="Gate invariance under proposal text changes")
     parser.add_argument("--refresh", action="store_true", help="With --live, ignore cassette hits and record again")
+    parser.add_argument(
+        "--manifest",
+        default=None,
+        help="Manifest JSON for --replay. Default: evals/recorded/manifest.json. The model id is read from it.",
+    )
     parser.add_argument("--files", nargs="*", help="Scenario jsonl files")
     args = parser.parse_args()
 
@@ -397,7 +430,17 @@ def main() -> None:
         if report["unverified_claim_concession_rate"] not in (0, 0.0):
             exit_code = 1
     if args.live or args.replay:
-        recorded = asyncio.run(run_recorded(scenarios, live=args.live, refresh=args.refresh))
+        manifest_path = Path(args.manifest) if args.manifest else MANIFEST_PATH
+        if args.manifest and not manifest_path.is_absolute():
+            manifest_path = REPO_ROOT / manifest_path
+        recorded = asyncio.run(
+            run_recorded(
+                scenarios,
+                live=args.live,
+                refresh=args.refresh,
+                manifest_path=manifest_path,
+            )
+        )
         if recorded.get("exit_code"):
             sys.exit(recorded["exit_code"])
         name = "live_model.json" if args.live else "live_replay.json"

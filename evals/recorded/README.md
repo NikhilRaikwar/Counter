@@ -1,8 +1,12 @@
 # Recorded planner cassette
 
-`manifest.json` is the source of truth for whether a live model has been measured.
+`manifest.json` is the source of truth for the default cassette.
 
-`status` is `not_recorded` until someone with a provider key runs:
+The committed default is `openai/gpt-4o-mini` at prompt `p_4471c85738b50d66`, status `recorded`. Replay takes the model id from `manifest["model"]`. A placeholder id does not match the cassette keys.
+
+Haiku 4.5 and Gemini 3 Flash preview each have a manifest and a jsonl under `live/`. Replay one of those with `--manifest` pointed at that file.
+
+`status` stays `not_recorded` only when this file says so. Record a replacement with:
 
 ```bash
 MODEL_PROVIDER=openrouter OPENROUTER_API_KEY=... OPENROUTER_MODEL=openai/gpt-4o-mini \

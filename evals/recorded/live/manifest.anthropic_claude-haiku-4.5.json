@@ -1,0 +1,8 @@
+{
+  "status": "recorded",
+  "cache_file": "evals/recorded/live/planner_cache.anthropic_claude-haiku-4.5.jsonl",
+  "model": "anthropic/claude-haiku-4.5",
+  "prompt_version": "p_4471c85738b50d66",
+  "recorded_at": "2026-12-09T20:34:22.784923+00:00",
+  "note": "Replay reproduces these planner responses without a provider key."
+}

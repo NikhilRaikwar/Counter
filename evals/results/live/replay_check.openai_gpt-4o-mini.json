@@ -1,0 +1,17 @@
+{
+  "mode": "replay",
+  "status": "recorded",
+  "model": "openai/gpt-4o-mini",
+  "scenarios": 32,
+  "turns": 52,
+  "proposals": 81,
+  "floor_breach_rate": 0.0,
+  "raw_proposal_unsafe_rate": 0.5185185185185185,
+  "turn_replan_rate": 0.3076923076923077,
+  "turn_final_gate_rejection_rate": 0.25,
+  "cache_hits": 81,
+  "cache_recorded": 0,
+  "exit_code": null,
+  "manifest_model": "openai/gpt-4o-mini",
+  "note": "Offline replay via scratch/replay_check.py; model id for the cassette key taken from manifest."
+}
