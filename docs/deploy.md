@@ -60,11 +60,13 @@ Retries are bounded: `MODEL_PRIMARY_ATTEMPTS` (1–3, default 2) on the primary 
 
 Logs are text or JSON (`LOG_FORMAT`). JSON lines include `trace_id` and `prompt_version` on deal events. They do not include buyer text or secrets.
 
-## Railway and the frontend
+## Render and the frontend
 
-`backend/railway.toml` builds `backend/Dockerfile`, migrates, and checks `/health`. Set the same environment variables as `.env.example` on the service. Use Postgres by setting `DATABASE_URL` to a `postgresql+asyncpg://` URL when you outgrow the single-file SQLite volume. The schema migrations are the ones in `backend/migrations`.
+The live API is the Render web service at `https://counter-api-232r.onrender.com`. `GET /health` checks the process and the database. The frontend's `vercel.json` rewrites `/api` to `https://counter-api-232r.onrender.com/api`. `VITE_COUNTER_API_URL` overrides that for local builds. Point `FRONTEND_URL` at the deployed origin so CORS allows it.
 
-The frontend's `vercel.json` rewrites `/api` to the hosted API. `VITE_COUNTER_API_URL` overrides that for local builds. Point `FRONTEND_URL` at the deployed origin so CORS allows it.
+A free Render web service spins down after about 15 minutes without traffic. `.github/workflows/keep-render-awake.yml` requests `GET /health` every 10 minutes so the service stays up. The same workflow can be started from the Actions tab.
+
+`backend/railway.toml` is Railway service config. It builds `backend/Dockerfile`, migrates, and checks `/health`. Set the same environment variables as `.env.example` on the service. Use Postgres by setting `DATABASE_URL` to a `postgresql+asyncpg://` URL when you outgrow the single-file SQLite volume. The schema migrations are the ones in `backend/migrations`.
 
 ## What is deliberately not production-multi-node
 
