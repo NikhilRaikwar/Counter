@@ -123,8 +123,6 @@ These are the ones the tests lock in. They are not a production incident log.
 
 ## What I would do next
 
-Put the Railway API back. The frontend is up. The API host in `vercel.json` answers 404 `Application not found` with `x-railway-fallback: true`, so the public demo cannot negotiate until that service exists again.
-
 Move turn spans from process memory onto the deal row, so the inspector still works after a restart and across two replicas.
 
 Run the API on Postgres before a second instance. SQLite is the right single-process store and the wrong one for horizontal scale.
@@ -135,11 +133,13 @@ If a deployment needs Anthropic features the compatibility endpoint does not pas
 
 ## Live deployment status
 
-[counter.nikhilraikwar.me](https://counter.nikhilraikwar.me) serves the frontend (HTTP 200 from Vercel). The API rewrite target, `counter-api-production-bdeb.up.railway.app`, returns 404 `Application not found` and the header `x-railway-fallback: true`. That is Railway's response when the service is gone, not a Counter error. The live demo cannot negotiate until the backend is deployed again. Do not treat the site as an end-to-end demo.
+[counter.nikhilraikwar.me](https://counter.nikhilraikwar.me) serves the frontend on Vercel. `vercel.json` rewrites `/api` to the Render API at [counter-api-232r.onrender.com](https://counter-api-232r.onrender.com). `GET /health` on that host returns 200.
+
+Free Render web services spin down after about 15 idle minutes. `.github/workflows/keep-render-awake.yml` requests `GET /health` every 10 minutes so the API stays up.
 
 ## Run it
 
-Local setup, environment variables, Docker, and Railway are in [docs/deploy.md](docs/deploy.md).
+Local setup, environment variables, Docker, and the Render API are in [docs/deploy.md](docs/deploy.md).
 
 ```bash
 make setup

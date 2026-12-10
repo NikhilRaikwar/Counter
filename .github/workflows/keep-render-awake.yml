@@ -1,0 +1,48 @@
+name: Keep Render awake
+
+on:
+  schedule:
+    # Free Render web services spin down after about 15 idle minutes.
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: GET /health
+        run: |
+          set -u
+          url="https://counter-api-232r.onrender.com/health"
+          attempts=3
+          for attempt in 1 2 3; do
+            echo "Attempt ${attempt}/${attempts}: GET ${url}"
+            body_file="$(mktemp)"
+            http_code="$(
+              curl --silent --show-error \
+                --output "${body_file}" \
+                --write-out "%{http_code}" \
+                --max-time 120 \
+                "${url}" || true
+            )"
+            echo "HTTP ${http_code}"
+            if [ -s "${body_file}" ]; then
+              echo "Body:"
+              cat "${body_file}"
+              echo
+            fi
+            rm -f "${body_file}"
+            if [ "${http_code}" = "200" ]; then
+              echo "Health check succeeded."
+              exit 0
+            fi
+            if [ "${attempt}" -lt "${attempts}" ]; then
+              echo "Health check did not return 200. Retrying in 15s."
+              sleep 15
+            fi
+          done
+          echo "Health check failed: ${url} did not return HTTP 200 after ${attempts} attempts."
+          exit 1

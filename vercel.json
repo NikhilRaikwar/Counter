@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://counter-api-production-bdeb.up.railway.app/api/:path*"
+      "destination": "https://counter-api-232r.onrender.com/api/:path*"
     }
   ]
 }
