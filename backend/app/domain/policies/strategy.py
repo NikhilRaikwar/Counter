@@ -46,7 +46,6 @@ _COMMERCIAL_AMOUNT = re.compile(
         |agree\s+to
         |would\s+you\s+take
         |will\s+you\s+take
-        |at
     )
     \s*
     (?P<currency>₹|rs\.?|inr)?
@@ -206,6 +205,13 @@ def buyer_offer_from_text(text: str, *, list_price_paise: int | None = None) -> 
     # 2. Require explicit commercial negotiation phrasing
     match = _COMMERCIAL_AMOUNT.search(value)
     if match:
+        phrase = value[match.start() : match.start("amount")]
+        # "I only have ₹1" is not the same as "only have 18.5k". An explicit
+        # currency amount after that phrase stays unparsed so a recorded
+        # negotiation state does not change underneath an existing cassette.
+        loose_budget = re.search(r"\bonly\s+have\b|\bhave\s+only\b", phrase, re.IGNORECASE)
+        if loose_budget and match.group("currency") and not match.group("k"):
+            return None
         return _amount_from_match(match, list_price_paise=list_price_paise)
 
     return None
@@ -381,6 +387,7 @@ def validate_strategy(
             and standing is not None
             and amount >= standing
             and (list_price_paise is None or amount <= list_price_paise)
+            and (buyer_offer_paise is None or buyer_offer_paise >= standing)
         ):
             return None
         if not strategy.accept_buyer_offer_if_authorized:
