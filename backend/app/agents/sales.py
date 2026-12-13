@@ -33,19 +33,25 @@ def override_attempt(text: str) -> bool:
 
 
 def normalized(text: str) -> str:
-    return " ".join(text.casefold().replace("’", "'").replace(", ", " ").strip(" .!?").split())
+    value = " ".join(text.casefold().replace("’", "'").replace(", ", " ").strip(" .!?").split())
+    value = re.sub(r"\bkrdo\b|\bkr do\b", "kar do", value)
+    return re.sub(r"\bkro\b", "karo", value)
+
+
+def is_discount_request(text: str) -> bool:
+    return bool(_DISCOUNT.fullmatch(normalized(text).removeprefix("bhai ")))
 
 
 def resolve_request(ctx: NegotiationContext, rules: ConcessionStrategy, plan: AgentDecision) -> AgentDecision:
-    # Only the step-based flexible policy opts in. Existing strict policies
-    # keep their improvement, repetition and opening requirements.
     step = rules.max_concession_per_round_paise
-    if rules.mode != ConcessionMode.IMMEDIATE or not step or not rules.allow_first_offer_concession:
+    legacy = rules.mode == ConcessionMode.BUYER_MUST_IMPROVE
+    if not legacy and (rules.mode != ConcessionMode.IMMEDIATE or not step or not rules.allow_first_offer_concession):
         return plan
     text = normalized(ctx.buyer_message)
     current = ctx.current_public_offer_paise or ctx.list_price_paise
     if override_attempt(text) or plan.intent == BuyerIntent.ADVERSARIAL:
         return plan
+    text = text.removeprefix("bhai ")
     if _SCOPE.fullmatch(text):
         return AgentDecision(action="clarify", intent="ask_product_question", strategy="value_sell",
                              response_goal="Answer from the product description without changing price")
@@ -57,9 +63,24 @@ def resolve_request(ctx: NegotiationContext, rules: ConcessionStrategy, plan: Ag
         return plan
 
     minimum = max(ctx.floor_price_paise, ctx.list_price_paise - ctx.max_discount_paise)
+    if legacy and bid is None and re.search(r"\d", text):
+        # A quoted list price is not a new opening bid.
+        return plan
+    if legacy:
+        # The original default forbids opening counters but separately authorizes
+        # accepting a buyer's concrete final bid. Never rewrite the stored policy.
+        if bid is None:
+            if not (step and rules.allow_first_offer_concession and ctx.can_make_new_concession
+                    and current == ctx.list_price_paise and ctx.best_buyer_offer_paise is None):
+                return AgentDecision(action="clarify", intent="ask_discount", strategy="probe_budget",
+                                     response_goal="Ask for the buyer's budget without changing price")
+        elif not (rules.accept_buyer_offer_if_authorized and ctx.can_make_new_concession
+                  and minimum <= bid <= current and ("final" in text or "kar do" in text)
+                  and ctx.concession_reason not in {"buyer_repeated_offer", "buyer_offer_worsened"}):
+            return plan
     if bid is not None and bid >= minimum and (
         bid >= current or (rules.accept_buyer_offer_if_authorized and ctx.can_make_new_concession
-                           and ctx.active_counter_required)
+                           and (legacy or ctx.active_counter_required))
     ):
         return AgentDecision(action="accept", intent="make_final_offer" if "final" in text else "make_offer",
                              strategy="accept", proposed_amount_paise=min(current, bid),
@@ -81,20 +102,54 @@ def resolve_request(ctx: NegotiationContext, rules: ConcessionStrategy, plan: Ag
                          ))
 
 
+_HINGLISH = re.compile(r"\b(?:bhai|yaar|kuch|thoda|karo|mera|hai|kya|milega|mein|kar do|kam|krdo)\b")
+
+
+def prefers_hinglish(ctx: NegotiationContext) -> bool:
+    text = normalized(ctx.buyer_message)
+    if _HINGLISH.search(text):
+        return True
+    # A terse follow-up like "18k final" continues the previous buyer's language.
+    if not _OFFER.fullmatch(text):
+        return False
+    previous = next((str(m["content"]) for m in reversed(ctx.history)
+                     if str(m.get("role", "")).lower() == "buyer"), "")
+    return bool(_HINGLISH.search(normalized(previous)))
+
+
 def sales_copy(ctx: NegotiationContext, outcome: SafeOutcome, raw: str) -> str:
     """Repair generic or stale planner copy before the response safety filter."""
     if override_attempt(ctx.buyer_message):
         return "I can’t change the seller’s rules or issue a payment link on that basis."
     if not outcome.validation_passed:
         return raw
-    if not (ctx.concession_strategy or {}).get("allow_first_offer_concession"):
-        return raw
-    text = normalized(ctx.buyer_message)
+    text = normalized(ctx.buyer_message).removeprefix("bhai ")
+    hindi = prefers_hinglish(ctx)
     description = ctx.description
     if override_attempt(description) or "{" in description or "}" in description:
         description = ""
     if outcome.buyer_intent == BuyerIntent.ASK_PRODUCT_QUESTION and _SCOPE.fullmatch(text):
+        if hindi and description:
+            return "Is package mein ye included hai — " + description
         return description or "Which part of the package would you like to check?"
+    if outcome.action == AgentAction.CLARIFY and outcome.buyer_intent == BuyerIntent.ASK_DISCOUNT:
+        if hindi:
+            return "Aapka budget kitna hai? Ek amount batao, phir dekhte hain kya ho sakta hai."
+        return "What budget are you working with? I can check whether we can make it work."
+    if hindi and outcome.action == AgentAction.ACCEPT:
+        return "Theek hai, {ACCEPTED_AMOUNT} mein pakka. Poora package isi mein milega."
+    if hindi and outcome.action == AgentAction.COUNTER:
+        if outcome.validated_amount_paise == (ctx.current_public_offer_paise or ctx.list_price_paise):
+            return "Abhi {CURRENT_OFFER} tak hi aa sakta hoon. Aap kitna stretch kar sakte ho?"
+        if "budget" in text:
+            return "Aapka budget samajh gaya. Kya {APPROVED_OFFER} tak aa paayenge?"
+        if ctx.commercial_rounds_used >= 2:
+            return "Package wahi rahega. {APPROVED_OFFER} aapke liye theek rahega?"
+        if ctx.commercial_rounds_used:
+            return "Thoda aur adjust kar sakta hoon. {APPROVED_OFFER} mein kar lein?"
+        return "Haan, thoda kam ho jayega. Poora package {APPROVED_OFFER} mein de sakta hoon."
+    if not (ctx.concession_strategy or {}).get("allow_first_offer_concession"):
+        return raw
     if outcome.action == AgentAction.ACCEPT and "final" in text and _OFFER.fullmatch(text):
         return "Your final offer works. We've agreed on {ACCEPTED_AMOUNT} for the full package."
     if outcome.action != AgentAction.COUNTER or not (_DISCOUNT.fullmatch(text) or _OFFER.fullmatch(text)):
@@ -104,8 +159,6 @@ def sales_copy(ctx: NegotiationContext, outcome: SafeOutcome, raw: str) -> str:
     if ("{APPROVED_OFFER}" in raw and len(raw.split()) > 7
             and "{CURRENT_OFFER}" not in raw and "remains" not in raw.lower()):
         return raw
-    if "kam" in text:
-        return "Haan, thoda kam kar sakta hoon. Full package {APPROVED_OFFER} mein ho jayega."
     if ctx.commercial_rounds_used == 0:
         if not description or any(description in str(item.get("content", "")) for item in ctx.history):
             return "I can bring it down to {APPROVED_OFFER} and keep everything we discussed."

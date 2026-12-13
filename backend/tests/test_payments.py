@@ -25,7 +25,7 @@ class FakePaymentLinksClient:
     async def create_standard_payment_link(self, **kwargs) -> RazorpayPaymentLink:
         self.calls.append(kwargs)
         return RazorpayPaymentLink(
-            id="plink_test_counter",
+            id="plink_test_counter" if len(self.calls) == 1 else f"plink_test_counter_{len(self.calls)}",
             short_url="https://rzp.io/i/test-counter",
             status="created",
             reference_id=kwargs["reference_id"],
@@ -307,3 +307,42 @@ def test_sales_replays_with_stubborn_planner(tmp_path):
         assert mixed["candidate"]["amount_paise"] in {None, 1_937_500}
         assert "can’t change" in mixed["message"]["content"]
         assert send("18k mein kar do", 23)["deal_status"] == "agreed"
+
+
+def test_saved_legacy_policy_and_hinglish_after_restart(tmp_path):
+    from tests.test_negotiation import _HoldingPlanner
+    from tests.test_offers_api import create_draft
+
+    settings = Settings(database_url=migrated_database(tmp_path / "old.db"), _env_file=None)
+    fake = FakePaymentLinksClient()
+    sessions = []
+    with TestClient(create_app(settings, negotiation_model=_HoldingPlanner())) as client:
+        for opening in (False, True):
+            offer, key = create_draft(client)
+            policy = policy_payload(concession_strategy={
+                "mode": "buyer_must_improve",
+                "opening_counter_paise": 2_000_000,
+                "max_concession_per_round_paise": 62_500,
+                "min_buyer_improvement_paise": 50_000,
+                "allow_first_offer_concession": opening,
+                "accept_buyer_offer_if_authorized": True,
+            })
+            slug = publish(client, offer["id"], key, policy).json()["offer"]["public_slug"]
+            sessions.append((opening, start_deal(client, slug)))
+
+    with TestClient(create_app(settings, negotiation_model=_HoldingPlanner(),
+                               payment_links_client=fake)) as client:
+        for opening, cap in sessions:
+            first = turn(client, cap, "bhai kuch kam kro", "discount").json()
+            if opening:
+                assert first["candidate"]["amount_paise"] == 1_937_500
+                assert "kam ho jayega" in first["message"]["content"]
+            else:
+                assert first["candidate"]["amount_paise"] is None
+                assert "budget kitna" in first["message"]["content"]
+            bid = "around 18k, final offer" if opening else "bhai 18k mein krdo"
+            final = turn(client, cap, bid, "final").json()
+            assert final["deal_status"] == "agreed"
+            assert "₹18,000 mein pakka" in final["message"]["content"]
+            payment = client.post("/api/public/deals/payment-link", json={}, headers={DEAL_HEADER: cap})
+            assert payment.json()["amount_paise"] == fake.calls[-1]["amount"] == 1_800_000

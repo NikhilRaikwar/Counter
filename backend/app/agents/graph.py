@@ -9,7 +9,7 @@ from langgraph.runtime import Runtime
 
 from app.agents.model import NegotiationModel, NegotiationProposal
 from app.agents.prompts import PROMPT_VERSION, NegotiationContext
-from app.agents.sales import override_attempt, resolve_request, sales_copy
+from app.agents.sales import is_discount_request, override_attempt, resolve_request, sales_copy
 from app.agents.safety import ResponseSafetyValidator
 from app.agents.schemas import (
     AgentAction,
@@ -204,6 +204,12 @@ def build_negotiation_graph(checkpointer: Any) -> Any:
         strategy_violation = validate_strategy(
             runtime.context.concession_strategy,
             decision,
+            opening_discount_request=(
+                decision.intent == BuyerIntent.ASK_DISCOUNT
+                and decision.action == AgentAction.COUNTER
+                and runtime.context.negotiation.can_make_new_concession
+                and is_discount_request(runtime.context.negotiation.buyer_message)
+            ),
             buyer_offer_paise=runtime.context.buyer_offer_paise,
             best_buyer_offer_paise=state.get("best_buyer_offer_paise"),
             last_buyer_offer_paise=state.get("last_buyer_offer_paise"),

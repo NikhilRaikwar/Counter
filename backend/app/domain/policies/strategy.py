@@ -196,12 +196,12 @@ def buyer_offer_from_text(text: str, *, list_price_paise: int | None = None) -> 
       "Newton published this in 1687"
       "write 100 lines of code"
     """
-    value = text.strip()
+    value = re.sub(r"^bhai[,\s]+", "", text.strip(), flags=re.I)
     if not value:
         return None
 
     # A trailing Hinglish qualifier still describes a single offer.
-    value = re.sub(r",?\s+(?:mein\s+kar\s+do|me\s+kar\s+do|hai|final(?:\s+offer)?)\s*[!.?]*$", "", value, flags=re.I)
+    value = re.sub(r",?\s+(?:me(?:in)?\s+ka?r\s*do|hai|final(?:\s+offer)?)\s*[!.?]*$", "", value, flags=re.I)
 
     # 1. Direct isolated amount match
     match = _AMOUNT_ONLY.fullmatch(value)
@@ -374,6 +374,7 @@ def validate_strategy(
     floor_price_paise: int | None = None,
     max_discount_paise: int | None = None,
     can_make_new_concession: bool = True,
+    opening_discount_request: bool = False,
     negotiate_price_allowed: bool = True,
 ) -> str | None:
     """
@@ -481,7 +482,9 @@ def validate_strategy(
     # allowed an opening concession. The counter amount is still clamped to
     # the floor by the financial gate and by build_counter_directive.
     if best_buyer_offer_paise is None:
-        if strategy.allow_first_offer_concession and buyer_offer_paise is not None:
+        if strategy.allow_first_offer_concession and (
+            buyer_offer_paise is not None or (opening_discount_request and current == list_price_paise)
+        ):
             pass
         else:
             return "buyer_improvement_required"
