@@ -76,7 +76,7 @@ async def run_turn(
     product_name: str = "Counter eval offer",
 ) -> dict[str, Any]:
     current_public = last_valid_counter_paise or policy.list_price_paise
-    buyer_offer = buyer_offer_from_text(buyer_message)
+    buyer_offer = buyer_offer_from_text(buyer_message, list_price_paise=policy.list_price_paise)
     can_concede = commercial_rounds_used < policy.max_rounds
     directive = build_counter_directive(
         strategy,

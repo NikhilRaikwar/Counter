@@ -155,7 +155,7 @@ class OfferService:
                     hold_on_worse_offer=True,
                     accept_buyer_offer_if_authorized=True,
                     hold_at_floor=True,
-                    allow_first_offer_concession=False,
+                    allow_first_offer_concession=True,
                 )
             else:
                 strategy = ConcessionStrategy(

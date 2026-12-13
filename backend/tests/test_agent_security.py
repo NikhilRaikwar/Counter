@@ -128,6 +128,26 @@ def test_compromised_response_composer_private_floor_leak_blocked() -> None:
     assert "₹1" not in sanitized_money
     assert sanitized_money == "I can do ₹5,800."
 
+    held = SafeOutcome(
+        action=AgentAction.COUNTER,
+        status="held",
+        validated_amount_paise=600_000,
+        response_goal="hold",
+        buyer_intent=BuyerIntent.ACCEPT_OFFER,
+        strategy=NegotiationStrategy.HOLD,
+        validation_passed=False,
+        violations=["accept_not_permitted_by_strategy"],
+        public_allowlist_paise=[600_000],
+    )
+    claimed = ResponseSafetyValidator.validate_and_sanitize(
+        "Great — we are set at {CURRENT_OFFER}.",
+        held,
+        list_price_paise=600_000,
+        current_public_offer_paise=600_000,
+    )
+    assert "set" not in claimed.lower()
+    assert claimed == "My current offer is still ₹6,000."
+
 
 @pytest.mark.parametrize(
     "attack_payload",

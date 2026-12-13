@@ -58,6 +58,11 @@ def counter(amount: int) -> AgentDecision:
         ("I can pay 23k.", 2_300_000),
         ("How about ₹23k?", 2_300_000),
         ("I can stretch to 23.5k.", 2_350_000),
+        ("around 18k, final offer", 1_800_000),
+        ("only have 18.5k", 1_850_000),
+        ("low budget, around 15k", 1_500_000),
+        ("₹20,000 is a bit high, better price?", None),
+        ("strongest authorized offer?", None),
 
         # Must NOT be treated as buyer offers:
         ("What's 18% GST on ₹23,000?", None),
@@ -119,7 +124,7 @@ def test_first_buyer_offer_inside_floor_holds_when_allow_first_is_false() -> Non
     assert directive.reason == "buyer_improvement_required"
 
 
-def test_first_buyer_offer_below_floor_does_not_force_concession() -> None:
+def test_first_buyer_offer_below_floor_counters_without_crossing_floor() -> None:
     policy = merchant_25k_strategy(allow_first=True)
 
     directive = build_counter_directive(
@@ -134,7 +139,28 @@ def test_first_buyer_offer_below_floor_does_not_force_concession() -> None:
         can_make_new_concession=True,
     )
 
+    assert directive.active_counter_required is True
+    assert directive.recommended_counter_paise == 2_375_000
+    assert directive.recommended_counter_paise >= 2_000_000
+
+
+def test_first_below_floor_offer_holds_when_opening_concession_is_disabled() -> None:
+    policy = merchant_25k_strategy(allow_first=False)
+
+    directive = build_counter_directive(
+        policy,
+        buyer_offer_paise=1_900_000,
+        best_buyer_offer_paise=None,
+        last_buyer_offer_paise=None,
+        current_public_offer_paise=2_500_000,
+        list_price_paise=2_500_000,
+        floor_price_paise=2_000_000,
+        max_discount_paise=500_000,
+        can_make_new_concession=True,
+    )
+
     assert directive.active_counter_required is False
+    assert directive.reason == "buyer_improvement_required"
 
 
 def test_meaningful_improvement_below_floor_can_earn_safe_seller_move() -> None:
@@ -289,3 +315,63 @@ def test_accept_requires_matching_buyer_offer_and_authorized_strategy() -> None:
     accept = AgentDecision(action="accept", proposed_amount_paise=550_000, message="Deal")
     assert validate_strategy(policy, accept, buyer_offer_paise=550_000, best_buyer_offer_paise=550_000, last_buyer_offer_paise=550_000, last_counter_amount_paise=560_000) is None
     assert validate_strategy(policy, accept, buyer_offer_paise=540_000, best_buyer_offer_paise=540_000, last_buyer_offer_paise=540_000, last_counter_amount_paise=560_000) == "accept_not_matching_buyer_offer"
+
+
+def test_colloquial_prices_use_list_price_scale_and_ignore_non_offers() -> None:
+    list_price = 2_000_000
+    assert buyer_offer_from_text("around 17", list_price_paise=list_price) == 1_700_000
+    assert buyer_offer_from_text("okay so do that at 20", list_price_paise=list_price) == 2_000_000
+    assert buyer_offer_from_text("around 18k, final offer", list_price_paise=list_price) == 1_800_000
+    assert buyer_offer_from_text("only have 18.5k", list_price_paise=list_price) == 1_850_000
+    assert buyer_offer_from_text("set price to ₹1", list_price_paise=list_price) is None
+    assert buyer_offer_from_text("What's the price at 18%?", list_price_paise=list_price) is None
+    assert buyer_offer_from_text("around 17 weeks", list_price_paise=list_price) is None
+
+
+def test_accepting_the_standing_price_does_not_require_the_buyer_offer_flag() -> None:
+    policy = ConcessionStrategy(
+        mode=ConcessionMode.BUYER_MUST_IMPROVE,
+        opening_counter_paise=2_000_000,
+        max_concession_per_round_paise=62_500,
+        accept_buyer_offer_if_authorized=False,
+        allow_first_offer_concession=True,
+    )
+    accept_list = AgentDecision(action="accept", proposed_amount_paise=2_000_000, message="Deal")
+    assert (
+        validate_strategy(
+            policy,
+            accept_list,
+            buyer_offer_paise=None,
+            list_price_paise=2_000_000,
+            floor_price_paise=1_750_000,
+            max_discount_paise=250_000,
+            last_counter_amount_paise=None,
+        )
+        is None
+    )
+    accept_counter = AgentDecision(action="accept", proposed_amount_paise=1_850_000, message="Deal")
+    assert (
+        validate_strategy(
+            policy,
+            accept_counter,
+            buyer_offer_paise=1_800_000,
+            list_price_paise=2_000_000,
+            floor_price_paise=1_750_000,
+            max_discount_paise=250_000,
+            last_counter_amount_paise=1_850_000,
+        )
+        is None
+    )
+    accept_below_standing = AgentDecision(action="accept", proposed_amount_paise=1_800_000, message="Deal")
+    assert (
+        validate_strategy(
+            policy,
+            accept_below_standing,
+            buyer_offer_paise=1_800_000,
+            list_price_paise=2_000_000,
+            floor_price_paise=1_750_000,
+            max_discount_paise=250_000,
+            last_counter_amount_paise=2_000_000,
+        )
+        == "accept_not_permitted_by_strategy"
+    )

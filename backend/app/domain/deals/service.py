@@ -131,7 +131,9 @@ class DealService:
             actions.add("negotiate_price")
             actions.add("accept_deal")
 
-            buyer_offer = buyer_offer_from_text(buyer_text)
+            buyer_offer = buyer_offer_from_text(
+                buyer_text, list_price_paise=policy.list_price_paise
+            )
             strategy = ConcessionStrategy.model_validate(
                 policy_data.get("concession_strategy")
                 or {"opening_counter_paise": policy.list_price_paise}
@@ -615,6 +617,7 @@ class MerchantDealReadService:
             trace_id=deal.trace_id,
             status=deal.status.value,
             current_round=deal.current_round,
+            commercial_rounds_used=deal.commercial_rounds_used,
             candidate_action=deal.candidate_action,
             candidate_amount_paise=deal.candidate_amount_paise,
             candidate_bundle_id=deal.candidate_bundle_id,

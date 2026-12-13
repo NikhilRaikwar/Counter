@@ -35,6 +35,93 @@ class GraphRuntimeContext:
     max_replan_attempts: int = 2
 
 
+def _authorized_counter_override(
+    state: NegotiationState, runtime: Runtime[GraphRuntimeContext]
+) -> dict[str, object] | None:
+    """Apply the already-authorized concession when the planner will not.
+
+    The recommended amount is produced by merchant strategy code and is checked
+    again here. A model that keeps holding does not get to discard it.
+    """
+    negotiation = runtime.context.negotiation
+    amount = negotiation.recommended_counter_paise
+    if not negotiation.active_counter_required or amount is None:
+        return None
+    decision = AgentDecision(
+        intent=BuyerIntent.MAKE_OFFER,
+        strategy=NegotiationStrategy.COUNTER,
+        action=AgentAction.COUNTER,
+        proposed_amount_paise=amount,
+        response_goal="Apply the authorized concession",
+    )
+    validation = validate_decision(
+        runtime.context.policy_snapshot,
+        runtime.context.deal_policy_state,
+        decision,
+    )
+    strategy_violation = validate_strategy(
+        runtime.context.concession_strategy,
+        decision,
+        buyer_offer_paise=runtime.context.buyer_offer_paise,
+        best_buyer_offer_paise=state.get("best_buyer_offer_paise"),
+        last_buyer_offer_paise=state.get("last_buyer_offer_paise"),
+        last_counter_amount_paise=state.get("last_counter_amount_paise"),
+        list_price_paise=runtime.context.policy_snapshot.list_price_paise,
+        floor_price_paise=runtime.context.policy_snapshot.floor_price_paise,
+        max_discount_paise=runtime.context.policy_snapshot.max_discount_paise,
+        can_make_new_concession=state.get("can_make_new_concession", True),
+        negotiate_price_allowed="negotiate_price" in runtime.context.policy_snapshot.allowed_actions,
+    )
+    if not validation.allowed or strategy_violation is not None:
+        return None
+    current_public_offer = state.get(
+        "current_public_offer_paise", runtime.context.policy_snapshot.list_price_paise
+    )
+    allowlist = [
+        runtime.context.policy_snapshot.list_price_paise,
+        current_public_offer,
+        amount,
+    ]
+    if runtime.context.buyer_offer_paise:
+        allowlist.append(runtime.context.buyer_offer_paise)
+    outcome = SafeOutcome(
+        action=AgentAction.COUNTER,
+        status="approved",
+        validated_amount_paise=amount,
+        response_goal=decision.response_goal,
+        buyer_intent=BuyerIntent.MAKE_OFFER,
+        strategy=NegotiationStrategy.COUNTER,
+        replan_count=state.get("replan_count", 0),
+        validation_passed=True,
+        violations=[],
+        public_allowlist_paise=allowlist,
+    )
+    attempts = list(state.get("attempts", []))
+    attempts.append(
+        {
+            "candidate": decision.model_dump(mode="json"),
+            "valid": True,
+            "violations": [],
+            "replan_count": state.get("replan_count", 0),
+        }
+    )
+    events = list(state.get("events", []))
+    events.append("safe_outcome_derived")
+    return {
+        "decision": decision.model_dump(mode="json"),
+        "buyer_intent": decision.intent.value,
+        "strategy": decision.strategy.value,
+        "candidate_action": decision.action.value,
+        "current_candidate_amount_paise": amount,
+        "candidate_validation_status": "passed",
+        "is_valid": True,
+        "violations": [],
+        "attempts": attempts,
+        "safe_outcome": outcome.model_dump(mode="json"),
+        "events": events,
+    }
+
+
 def build_negotiation_graph(checkpointer: Any) -> Any:
     async def observe_deal(
         state: NegotiationState, runtime: Runtime[GraphRuntimeContext]
@@ -265,6 +352,9 @@ def build_negotiation_graph(checkpointer: Any) -> Any:
     async def fallback_safe_outcome(
         state: NegotiationState, runtime: Runtime[GraphRuntimeContext]
     ) -> dict[str, object]:
+        authorized = _authorized_counter_override(state, runtime)
+        if authorized is not None:
+            return authorized
         current_public_offer = state.get(
             "current_public_offer_paise", runtime.context.policy_snapshot.list_price_paise
         )

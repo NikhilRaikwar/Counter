@@ -53,6 +53,7 @@ export type ConcessionStrategy = {
   hold_on_worse_offer: boolean;
   accept_buyer_offer_if_authorized: boolean;
   hold_at_floor: boolean;
+  allow_first_offer_concession?: boolean;
 };
 
 export type PolicyDraftResponse = {
@@ -103,6 +104,7 @@ export type MerchantDeal = {
   trace_id?: string | null;
   status: string;
   current_round: number;
+  commercial_rounds_used: number;
   candidate_action: string | null;
   candidate_amount_paise: number | null;
   candidate_bundle_id: string | null;

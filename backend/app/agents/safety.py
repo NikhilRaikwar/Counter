@@ -45,6 +45,10 @@ _STANDALONE_PRICE_NUMBER = re.compile(
     re.IGNORECASE,
 )
 _STANDALONE_LARGE_NUMBER = re.compile(r"\b(\d{1,3}(?:,\d{3})+|\d{3,})\b")
+_UNAUTHORIZED_AGREEMENT = re.compile(
+    r"\b(?:we(?:'|’)?re|we are)\s+set\b|\bwe(?:'|’)?re\s+agreed\b|\bwe are agreed\b|\bdeal is (?:confirmed|locked|set|done)\b|\blocked in\b",
+    re.IGNORECASE,
+)
 
 # Worded numbers
 _WORD_NUMBERS = {
@@ -278,6 +282,13 @@ class ResponseSafetyValidator:
             paise = num * 100
             if paise not in allowlist:
                 return cls.fallback_response(safe_outcome, current_public_offer_paise=current_public_offer_paise)
+
+        # A failed or non-accept outcome must not tell the buyer the deal is closed.
+        agreement_authorized = (
+            safe_outcome.action == AgentAction.ACCEPT and safe_outcome.validation_passed
+        )
+        if not agreement_authorized and _UNAUTHORIZED_AGREEMENT.search(substituted):
+            return cls.fallback_response(safe_outcome, current_public_offer_paise=current_public_offer_paise)
 
         return substituted.strip()
 

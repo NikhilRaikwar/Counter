@@ -106,7 +106,7 @@ export function PolicyReviewCard() {
             hold_on_worse_offer: true,
             accept_buyer_offer_if_authorized: true,
             hold_at_floor: true,
-            allow_first_offer_concession: false,
+            allow_first_offer_concession: true,
           },
     });
   }, []);
@@ -171,10 +171,12 @@ export function PolicyReviewCard() {
               ),
               hold_on_repeat_offer: Boolean(draft.concessionStrategy.hold_on_repeat_offer),
               hold_on_worse_offer: Boolean(draft.concessionStrategy.hold_on_worse_offer),
-              accept_buyer_offer_if_authorized: Boolean(
-                draft.concessionStrategy.accept_buyer_offer_if_authorized,
-              ),
+              accept_buyer_offer_if_authorized:
+                draft.concessionStrategy.accept_buyer_offer_if_authorized !== false,
               hold_at_floor: Boolean(draft.concessionStrategy.hold_at_floor),
+              allow_first_offer_concession: Boolean(
+                draft.concessionStrategy.allow_first_offer_concession,
+              ),
             }
           : null,
       });
