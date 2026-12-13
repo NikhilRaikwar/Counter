@@ -6,6 +6,20 @@ A merchant writes commercial rules in plain language, reviews the extracted poli
 
 Live product: [counter.nikhilraikwar.me](https://counter.nikhilraikwar.me). This README is about what was measured in the repo, not about the demo.
 
+## Start here
+
+Counter has three paths. Merchants create an offer, review extracted rules, and publish an immutable policy. Buyers open the public offer and negotiate with a model whose proposed action passes through deterministic strategy, financial, and response checks. An accepted price is locked in the database before a separate payment request can create a Razorpay link. The signed webhook establishes payment status.
+
+| Question | Read |
+|---|---|
+| Where does a buyer turn go? | `src/routes/d/$slug.tsx` → `src/services/counter-api.ts` → `backend/app/domain/deals/service.py` → `backend/app/agents/graph.py` |
+| Who authorizes prices? | `backend/app/domain/policies/strategy.py` and `gate.py`. `backend/app/agents/sales.py` handles clear discount requests and Hinglish copy within those rules. |
+| Where is durable truth? | Offers, policy versions, deals, messages, and payment executions in the application database. LangGraph checkpoints retain workflow state. |
+| How do payments work? | `backend/app/api/payments.py` and `backend/app/payments/`. A locked agreement supplies the amount. |
+| How do I run or verify it? | [Deployment guide](docs/deploy.md), [API contract](docs/api-contract.md), [evaluation guide](evals/README.md). |
+
+The demo's Growth Sprint offer requires `DEMO_OFFER_SEED_ENABLED=true` on the API deployment. `/health` only checks the process and database. Check `GET /api/public/offers/growth-sprint-demo` to verify the demo offer itself.
+
 ## Problem
 
 A normal payment link is a single number: pay ₹6,000 or leave. Merchants often have a private floor, a maximum step, and a rule that a repeated offer does not earn a new discount. Putting that judgment in a chat model means a prompt injection can become a price.
@@ -101,7 +115,7 @@ A deal gets one `trace_id` at creation (`deals.trace_id`, 32 hex characters). Ev
 
 **Replan is capped at two.** An unbounded repair loop hides a model that will not comply, and it spends tokens. After two rejections the turn becomes a safe hold at the current public price. The buyer sees a hold, not the model's number.
 
-**First offer does not earn a concession** under the default strategy (`buyer_must_improve`, `allow_first_offer_concession` false). A buyer has to improve by the configured step. That leaves money on the table against a polite buyer who opens at an acceptable price. It also stops "can you do ₹1?" from walking the seller to the floor in one turn.
+**Concessions follow the published policy.** Newly published offers with discount authority use bounded, gradual concessions. Previously published policy versions keep their own opening and improvement settings. A clear final offer can be accepted only when the saved policy and financial gate authorize its exact price. Repeated low bids cannot cross the floor or discount limit.
 
 **Payment is a second transaction.** Chat can lock an agreement. Only a later, explicit pay action creates a Razorpay link, after the row is re-read and the policy is checked again. Idempotency is the execution identity in SQLite (`BEGIN IMMEDIATE`). The browser return is not payment. The webhook is, and only after HMAC-SHA256 over the raw body.
 

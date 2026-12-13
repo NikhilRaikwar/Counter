@@ -489,8 +489,15 @@ function DocsPage() {
                 <h2 className="font-display text-2xl font-bold text-ink">System architecture</h2>
               </div>
               <p className="text-sm sm:text-base text-muted-foreground leading-relaxed">
-                Complete data flow across system components:
+                A buyer turn loads the saved deal and policy, asks the planner for a typed action, checks that action against merchant limits, and stores the approved outcome. Payment starts in a separate request after an agreement is locked.
               </p>
+
+              <ol className="grid gap-3 text-sm sm:grid-cols-2">
+                <li className="rounded-xl border bg-card p-4"><strong>1. Publish rules</strong><p className="mt-1 text-muted-foreground">Merchant reviews the extracted policy. The published version stays attached to each deal.</p></li>
+                <li className="rounded-xl border bg-card p-4"><strong>2. Plan a reply</strong><p className="mt-1 text-muted-foreground">The model reads the buyer message and public deal context. Clear discount requests can produce bounded concessions.</p></li>
+                <li className="rounded-xl border bg-card p-4"><strong>3. Check and lock</strong><p className="mt-1 text-muted-foreground">Strategy and financial checks approve a price before the transaction records an agreement. Response checks protect the buyer-facing text.</p></li>
+                <li className="rounded-xl border bg-card p-4"><strong>4. Pay and verify</strong><p className="mt-1 text-muted-foreground">The server reloads the locked amount to create a Razorpay link. A signed webhook records payment.</p></li>
+              </ol>
 
               <div className="rounded-2xl border border-border bg-card p-6 shadow-xs">
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-center text-xs">
