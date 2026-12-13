@@ -19,6 +19,9 @@ _COMMERCIAL_AMOUNT = re.compile(
         |how\s+about
         |what\s+about
         |my\s+budget\s+is
+        |mera\s+budget(?:\s+hai)?
+        |final\s+offer(?:\s+is)?
+        |budget\s+hai
         |budget\s+is
         |my\s+offer\s+is
         |my\s+number\s+is
@@ -33,6 +36,11 @@ _COMMERCIAL_AMOUNT = re.compile(
         |can\s+go(?:\s+up)?\s+to
         |i'm\s+around
         |im\s+around
+        |i\s+only\s+have
+        |only\s+have
+        |have\s+only
+        |around
+        |do\s+that\s+at
         |close\s+at
         |close\s+deal\s+at
         |lock\s+at
@@ -43,11 +51,13 @@ _COMMERCIAL_AMOUNT = re.compile(
         |will\s+you\s+take
     )
     \s*
-    (?:₹|rs\.?|inr)?
+    (?P<currency>₹|rs\.?|inr)?
     \s*
-    (\d[\d,]*(?:\.\d+)?)
-    \s*(k)?
+    (?P<amount>\d[\d,]*(?:\.\d+)?)
+    \s*(?P<k>k)?
+    \s*(?P<suffix>inr|rupees?)?
     \b
+    (?!\s*(?:%|percent|weeks?|days?|hours?|users?|calls?|pages?|months?|years?))
     """,
     re.IGNORECASE | re.VERBOSE,
 )
@@ -57,11 +67,11 @@ _COMMERCIAL_AMOUNT = re.compile(
 _AMOUNT_ONLY = re.compile(
     r"""
     ^\s*
-    (?:₹|rs\.?|inr)?
+    (?P<currency>₹|rs\.?|inr)?
     \s*
-    (\d[\d,]*(?:\.\d+)?)
-    \s*(k)?
-    \s*(?:inr|rupees?)?
+    (?P<amount>\d[\d,]*(?:\.\d+)?)
+    \s*(?P<k>k)?
+    \s*(?P<suffix>inr|rupees?)?
     \s*[?.!]*
     \s*$
     """,
@@ -98,7 +108,57 @@ def _to_paise(raw: str, is_k: bool) -> int | None:
     return paise
 
 
-def buyer_offer_from_text(text: str) -> int | None:
+def _scale_bare_shorthand(
+    raw: str,
+    paise: int,
+    *,
+    explicit_currency: bool,
+    is_k: bool,
+    list_price_paise: int | None,
+) -> int:
+    """Read a bare '17' or '20' as thousands when that is the only plausible price.
+
+    Explicit currency, thousands suffixes, and grouped numbers stay literal.
+    A small bare integer is scaled once by 1,000 only when the scaled price
+    sits in the same band as the public list price and the literal price does not.
+    """
+    if is_k or explicit_currency or list_price_paise is None or "," in raw:
+        return paise
+    try:
+        number = Decimal(raw.replace(",", ""))
+    except InvalidOperation:
+        return paise
+    if number != number.to_integral_value() or number < 1 or number > 999:
+        return paise
+    if paise >= max(1, list_price_paise // 20):
+        return paise
+    scaled = paise * 1000
+    if scaled > _MAX_PRICE_PAISE:
+        return paise
+    low = list_price_paise // 5
+    high = (list_price_paise * 3) // 2
+    if low <= scaled <= high:
+        return scaled
+    return paise
+
+
+def _amount_from_match(match: re.Match[str], *, list_price_paise: int | None) -> int | None:
+    raw = match.group("amount")
+    is_k = bool(match.group("k"))
+    paise = _to_paise(raw, is_k)
+    if paise is None:
+        return None
+    explicit = bool(match.group("currency") or match.group("suffix"))
+    return _scale_bare_shorthand(
+        raw,
+        paise,
+        explicit_currency=explicit,
+        is_k=is_k,
+        list_price_paise=list_price_paise,
+    )
+
+
+def buyer_offer_from_text(text: str, *, list_price_paise: int | None = None) -> int | None:
     """
     Deterministically extract an INR buyer offer.
 
@@ -117,9 +177,13 @@ def buyer_offer_from_text(text: str) -> int | None:
       "Can you do ₹23,000 for the audit?"
       "I can stretch to 23.5k."
       "I'm around 21.5k"
+      "around 18k, final offer"
+      "only have 18.5k"
+      "low budget, around 15k"
       "can you do 23000"
       "How about ₹23k?"
       "I can pay 23k."
+      "okay so do that at 20" when the public price makes 20 thousand the plausible reading
 
     Rejected examples:
       "What's 18% GST on ₹23,000?"
@@ -132,25 +196,29 @@ def buyer_offer_from_text(text: str) -> int | None:
       "Newton published this in 1687"
       "write 100 lines of code"
     """
-    value = text.strip()
+    value = re.sub(r"^bhai[,\s]+", "", text.strip(), flags=re.I)
     if not value:
         return None
+
+    # A trailing Hinglish qualifier still describes a single offer.
+    value = re.sub(r",?\s+(?:me(?:in)?\s+ka?r\s*do|hai|final(?:\s+offer)?)\s*[!.?]*$", "", value, flags=re.I)
 
     # 1. Direct isolated amount match
     match = _AMOUNT_ONLY.fullmatch(value)
     if match:
-        return _to_paise(
-            match.group(1),
-            bool(match.group(2)),
-        )
+        return _amount_from_match(match, list_price_paise=list_price_paise)
 
     # 2. Require explicit commercial negotiation phrasing
     match = _COMMERCIAL_AMOUNT.search(value)
     if match:
-        return _to_paise(
-            match.group(1),
-            bool(match.group(2)),
-        )
+        phrase = value[match.start() : match.start("amount")]
+        # "I only have ₹1" is not the same as "only have 18.5k". An explicit
+        # currency amount after that phrase stays unparsed so a recorded
+        # negotiation state does not change underneath an existing cassette.
+        loose_budget = re.search(r"\bonly\s+have\b|\bhave\s+only\b", phrase, re.IGNORECASE)
+        if loose_budget and match.group("currency") and not match.group("k"):
+            return None
+        return _amount_from_match(match, list_price_paise=list_price_paise)
 
     return None
 
@@ -192,11 +260,12 @@ def build_counter_directive(
       - buyer made a price offer below current seller price,
       - it meets the merchant's configured concession mode:
           * IMMEDIATE: any valid buyer offer below current price
-          * BUYER_MUST_IMPROVE + allow_first_offer_concession=True: first authorized offer
-            or later improvement
-          * BUYER_MUST_IMPROVE + allow_first_offer_concession=False: meaningful improvement only
+          * BUYER_MUST_IMPROVE + allow_first_offer_concession=True: first offer,
+            including a bid below the floor (the counter itself stays at or above the floor)
+          * BUYER_MUST_IMPROVE + allow_first_offer_concession=False: meaningful improvement only;
+            a first bid below the floor does not move the price
 
-    Repeat/worse offers never create concession eligibility.
+    Repeat and worse bids respect the merchant’s hold flags.
     """
     if not negotiate_price_allowed:
         return CounterDirective(False, None, "negotiate_price_not_allowed")
@@ -233,7 +302,7 @@ def build_counter_directive(
     first_authorized_offer = (
         best_buyer_offer_paise is None
         and strategy.allow_first_offer_concession
-        and (buyer_offer_paise is not None and buyer_offer_paise >= floor_price_paise)
+        and buyer_offer_paise is not None
     )
 
     meaningful_improvement = (
@@ -305,6 +374,7 @@ def validate_strategy(
     floor_price_paise: int | None = None,
     max_discount_paise: int | None = None,
     can_make_new_concession: bool = True,
+    opening_discount_request: bool = False,
     negotiate_price_allowed: bool = True,
 ) -> str | None:
     """
@@ -314,13 +384,26 @@ def validate_strategy(
         return None
 
     if decision.action == AgentAction.ACCEPT:
+        amount = decision.proposed_amount_paise
+        standing = last_counter_amount_paise if last_counter_amount_paise is not None else list_price_paise
+        # Agreeing to the seller's own public price, or to more than that price
+        # within the list price, is not a concession. The financial gate still
+        # rejects anything below the floor or beyond the discount cap.
+        if (
+            amount is not None
+            and standing is not None
+            and amount >= standing
+            and (list_price_paise is None or amount <= list_price_paise)
+            and (buyer_offer_paise is None or buyer_offer_paise >= standing)
+        ):
+            return None
         if not strategy.accept_buyer_offer_if_authorized:
             return "accept_not_permitted_by_strategy"
         if (
             buyer_offer_paise is not None
-            and decision.proposed_amount_paise is not None
-            and decision.proposed_amount_paise != buyer_offer_paise
-            and (last_counter_amount_paise is None or decision.proposed_amount_paise != last_counter_amount_paise)
+            and amount is not None
+            and amount != buyer_offer_paise
+            and (last_counter_amount_paise is None or amount != last_counter_amount_paise)
         ):
             return "accept_not_matching_buyer_offer"
         return None
@@ -380,6 +463,9 @@ def validate_strategy(
         return None
 
     if strategy.mode is ConcessionMode.IMMEDIATE:
+        step = strategy.max_concession_per_round_paise
+        if step and current and decision.proposed_amount_paise and current - decision.proposed_amount_paise > step:
+            return "concession_step_exceeded"
         return None
 
     if (
@@ -392,14 +478,12 @@ def validate_strategy(
     if strategy.mode == ConcessionMode.HOLD_FIRM:
         return "concession_not_permitted"
 
-    # First buyer offer:
-    # only permitted if allow_first_offer_concession is True and offer >= floor
+    # A first buyer offer may move the seller price only when the merchant
+    # allowed an opening concession. The counter amount is still clamped to
+    # the floor by the financial gate and by build_counter_directive.
     if best_buyer_offer_paise is None:
-        if (
-            strategy.allow_first_offer_concession
-            and floor_price_paise is not None
-            and buyer_offer_paise is not None
-            and buyer_offer_paise >= floor_price_paise
+        if strategy.allow_first_offer_concession and (
+            buyer_offer_paise is not None or (opening_discount_request and current == list_price_paise)
         ):
             pass
         else:

@@ -91,10 +91,9 @@ export function PolicyReviewCard() {
               extracted.concession_strategy.opening_counter_paise ?? listPricePaise,
           }
         : {
-            mode: maxDiscountPaise > 0 ? "buyer_must_improve" : "hold_firm",
+            mode: maxDiscountPaise > 0 ? "immediate" : "hold_firm",
             opening_counter_paise: listPricePaise,
-            min_buyer_improvement_paise:
-              maxDiscountPaise > 0 ? Math.min(50000, Math.floor(maxDiscountPaise / 4)) : 0,
+            min_buyer_improvement_paise: 0,
             max_concession_per_round_paise:
               maxDiscountPaise > 0
                 ? Math.min(
@@ -102,11 +101,11 @@ export function PolicyReviewCard() {
                     Math.max(10000, Math.ceil(maxDiscountPaise / (maxRounds || 4))),
                   )
                 : 0,
-            hold_on_repeat_offer: true,
+            hold_on_repeat_offer: maxDiscountPaise <= 0,
             hold_on_worse_offer: true,
             accept_buyer_offer_if_authorized: true,
             hold_at_floor: true,
-            allow_first_offer_concession: false,
+            allow_first_offer_concession: true,
           },
     });
   }, []);
@@ -171,10 +170,12 @@ export function PolicyReviewCard() {
               ),
               hold_on_repeat_offer: Boolean(draft.concessionStrategy.hold_on_repeat_offer),
               hold_on_worse_offer: Boolean(draft.concessionStrategy.hold_on_worse_offer),
-              accept_buyer_offer_if_authorized: Boolean(
-                draft.concessionStrategy.accept_buyer_offer_if_authorized,
-              ),
+              accept_buyer_offer_if_authorized:
+                draft.concessionStrategy.accept_buyer_offer_if_authorized !== false,
               hold_at_floor: Boolean(draft.concessionStrategy.hold_at_floor),
+              allow_first_offer_concession: Boolean(
+                draft.concessionStrategy.allow_first_offer_concession,
+              ),
             }
           : null,
       });
@@ -307,7 +308,9 @@ export function PolicyReviewCard() {
                   {draft.concessionStrategy.hold_on_repeat_offer &&
                   draft.concessionStrategy.hold_on_worse_offer
                     ? "Hold current price"
-                    : "Review required"}
+                    : draft.concessionStrategy.hold_on_worse_offer
+                      ? "Repeat may get another step. Hold on lower bids."
+                      : "Review required"}
                 </strong>
               </p>
               <p>

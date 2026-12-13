@@ -57,6 +57,7 @@ class MerchantDealSummary(StrictDealSchema):
     trace_id: str | None = None
     status: str
     current_round: int
+    commercial_rounds_used: int = 0
     candidate_action: str | None
     candidate_amount_paise: StrictInt | None
     candidate_bundle_id: str | None
