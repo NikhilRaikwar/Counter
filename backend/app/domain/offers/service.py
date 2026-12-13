@@ -144,14 +144,14 @@ class OfferService:
         if strategy is None:
             if payload.max_discount_paise > 0:
                 strategy = ConcessionStrategy(
-                    mode=ConcessionMode.BUYER_MUST_IMPROVE,
+                    mode=ConcessionMode.IMMEDIATE,
                     opening_counter_paise=offer.list_price_paise,
-                    min_buyer_improvement_paise=min(50_000, payload.max_discount_paise // 4),
+                    min_buyer_improvement_paise=0,
                     max_concession_per_round_paise=OfferService._default_concession_step(
                         payload.max_discount_paise,
                         payload.max_rounds,
                     ),
-                    hold_on_repeat_offer=True,
+                    hold_on_repeat_offer=False,
                     hold_on_worse_offer=True,
                     accept_buyer_offer_if_authorized=True,
                     hold_at_floor=True,

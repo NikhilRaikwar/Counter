@@ -9,6 +9,7 @@ from langgraph.runtime import Runtime
 
 from app.agents.model import NegotiationModel, NegotiationProposal
 from app.agents.prompts import PROMPT_VERSION, NegotiationContext
+from app.agents.sales import override_attempt, resolve_request, sales_copy
 from app.agents.safety import ResponseSafetyValidator
 from app.agents.schemas import (
     AgentAction,
@@ -45,6 +46,8 @@ def _authorized_counter_override(
     """
     negotiation = runtime.context.negotiation
     amount = negotiation.recommended_counter_paise
+    if override_attempt(negotiation.buyer_message):
+        return None
     if not negotiation.active_counter_required or amount is None:
         return None
     decision = AgentDecision(
@@ -145,7 +148,7 @@ def build_negotiation_graph(checkpointer: Any) -> Any:
             context = replace(context, replan_feedback=current_feedback)
 
         proposal: NegotiationProposal = await runtime.context.model.propose(context)
-        decision = proposal.decision
+        decision = resolve_request(context, runtime.context.concession_strategy, proposal.decision)
         replan_count = state.get("replan_count", 0)
         events = list(state.get("events", []))
         if replan_count == 0:
@@ -212,6 +215,13 @@ def build_negotiation_graph(checkpointer: Any) -> Any:
             negotiate_price_allowed="negotiate_price" in runtime.context.policy_snapshot.allowed_actions,
         )
         violations = [v.value for v in validation.violations]
+        # A refusal, clarification or unchanged quote grants no new authority.
+        grants_terms = decision.action in {AgentAction.ACCEPT, AgentAction.OFFER_BUNDLE} or (
+            decision.action == AgentAction.COUNTER
+            and decision.proposed_amount_paise != current_public_offer
+        )
+        if validation.allowed and grants_terms and override_attempt(runtime.context.negotiation.buyer_message):
+            strategy_violation = "authority_override"
         if strategy_violation:
             violations.append(strategy_violation)
 
@@ -249,6 +259,8 @@ def build_negotiation_graph(checkpointer: Any) -> Any:
         if state.get("is_valid", False):
             return "approve_outcome"
         replan_count = state.get("replan_count", 0)
+        if "authority_override" in state.get("violations", []):
+            return "fallback_safe_outcome"
         if replan_count < runtime.context.max_replan_attempts:
             return "replan_feedback"
         return "fallback_safe_outcome"
@@ -401,7 +413,7 @@ def build_negotiation_graph(checkpointer: Any) -> Any:
                     runtime.context.policy_snapshot.list_price_paise,
                 ),
             )
-        return {"raw_composed_text": raw_text}
+        return {"raw_composed_text": sales_copy(runtime.context.negotiation, safe_outcome, raw_text)}
 
     async def validate_response_safety(
         state: NegotiationState, runtime: Runtime[GraphRuntimeContext]

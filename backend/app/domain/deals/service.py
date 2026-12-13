@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.graph import GraphRuntimeContext
 from app.agents.model import NegotiationFailure, NegotiationModel
+from app.agents.sales import override_attempt
 from app.agents.prompts import PROMPT_VERSION, NegotiationContext
 from app.agents.schemas import AgentAction, AgentDecision
 from app.db.models import Deal, DealMessage, DealStatus, MessageSender
@@ -131,7 +132,7 @@ class DealService:
             actions.add("negotiate_price")
             actions.add("accept_deal")
 
-            buyer_offer = buyer_offer_from_text(
+            buyer_offer = None if override_attempt(buyer_text) else buyer_offer_from_text(
                 buyer_text, list_price_paise=policy.list_price_paise
             )
             strategy = ConcessionStrategy.model_validate(
@@ -160,6 +161,7 @@ class DealService:
                 max_discount_paise=policy.max_discount_paise,
                 max_rounds=policy.max_rounds,
                 allowed_bundles=policy_data.get("allowed_bundles", []),
+                allowed_actions=sorted(actions),
                 concession_strategy=policy_data.get("concession_strategy", {}),
                 buyer_offer_paise=buyer_offer,
                 best_buyer_offer_paise=deal.best_buyer_offer_paise,

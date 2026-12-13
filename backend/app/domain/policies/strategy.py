@@ -19,6 +19,9 @@ _COMMERCIAL_AMOUNT = re.compile(
         |how\s+about
         |what\s+about
         |my\s+budget\s+is
+        |mera\s+budget(?:\s+hai)?
+        |final\s+offer(?:\s+is)?
+        |budget\s+hai
         |budget\s+is
         |my\s+offer\s+is
         |my\s+number\s+is
@@ -197,6 +200,9 @@ def buyer_offer_from_text(text: str, *, list_price_paise: int | None = None) -> 
     if not value:
         return None
 
+    # A trailing Hinglish qualifier still describes a single offer.
+    value = re.sub(r",?\s+(?:mein\s+kar\s+do|me\s+kar\s+do|hai|final(?:\s+offer)?)\s*[!.?]*$", "", value, flags=re.I)
+
     # 1. Direct isolated amount match
     match = _AMOUNT_ONLY.fullmatch(value)
     if match:
@@ -259,7 +265,7 @@ def build_counter_directive(
           * BUYER_MUST_IMPROVE + allow_first_offer_concession=False: meaningful improvement only;
             a first bid below the floor does not move the price
 
-    Repeat/worse offers never create concession eligibility.
+    Repeat and worse bids respect the merchant’s hold flags.
     """
     if not negotiate_price_allowed:
         return CounterDirective(False, None, "negotiate_price_not_allowed")
@@ -456,6 +462,9 @@ def validate_strategy(
         return None
 
     if strategy.mode is ConcessionMode.IMMEDIATE:
+        step = strategy.max_concession_per_round_paise
+        if step and current and decision.proposed_amount_paise and current - decision.proposed_amount_paise > step:
+            return "concession_step_exceeded"
         return None
 
     if (
